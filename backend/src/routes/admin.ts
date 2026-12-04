@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { listAudit, logAction } from "../lib/audit";
 import { randomInt } from "crypto";
 import { Request, Router } from "express";
 import { db } from "../db";
@@ -77,6 +78,7 @@ adminRouter.post("/invitations/:id/replace", (req, res) => {
   if (!admin) return res.status(403).json({ error: "Admin access required." });
   const invitation = replaceInvitation(admin.schoolId!, req.params.id);
   if (!invitation) return res.status(400).json({ error: "Only unused invitations can be replaced." });
+  logAction(admin.id, { action: "invitation.replace", schoolId: admin.schoolId, targetType: "invitation", targetId: req.params.id });
   return res.status(201).json({ invitation });
 });
 
@@ -248,6 +250,7 @@ adminRouter.delete("/students/:id", (req, res) => {
   const admin = requireAdmin(req);
   if (!admin) return res.status(403).json({ error: "Admin access required." });
 
+  const removed = db.prepare("SELECT name, email FROM users WHERE id = ? AND school_id = ? AND role = 'student'").get(req.params.id, admin.schoolId) as { name: string | null; email: string | null } | undefined;
   const result = db.transaction(() => {
     const changed = db
       .prepare("UPDATE users SET school_id = NULL WHERE id = ? AND school_id = ? AND role = 'student'")
@@ -261,6 +264,7 @@ adminRouter.delete("/students/:id", (req, res) => {
     return changed;
   })();
   if (result.changes === 0) return res.status(404).json({ error: "Student not found in your school." });
+  logAction(admin.id, { action: "student.remove", schoolId: admin.schoolId, targetType: "student", targetId: req.params.id, targetLabel: removed?.name || removed?.email || null, details: { email: removed?.email ?? null } });
   const school = db.prepare("SELECT seats FROM schools WHERE id = ?").get(admin.schoolId) as { seats: number } | undefined;
   if (school) syncSchoolInvitations(admin.schoolId!, school.seats);
   return res.json({ ok: true });
@@ -383,6 +387,8 @@ adminRouter.post("/password-requests/:id/resolve", async (req, res) => {
     return true;
   })();
   if (!done) return res.status(409).json({ error: "Request was already handled." });
+  const resetFor = db.prepare("SELECT name, email FROM users WHERE id = ?").get(request.userId) as { name: string | null; email: string | null } | undefined;
+  logAction(admin.id, { action: "password.issue", schoolId: admin.schoolId, targetType: "student", targetId: request.userId, targetLabel: resetFor?.name || resetFor?.email || null, details: { expiresInHours: TEMP_PASSWORD_TTL_HOURS } });
   res.set("Cache-Control", "no-store");
   return res.json({ tempPassword: password, expiresInHours: TEMP_PASSWORD_TTL_HOURS });
 });
@@ -395,6 +401,8 @@ adminRouter.post("/password-requests/:id/dismiss", (req, res) => {
      WHERE id = ? AND school_id = ? AND status = 'pending'
   `).run(admin.id, req.params.id, admin.schoolId);
   if (result.changes === 0) return res.status(404).json({ error: "Request not found or already handled." });
+  const dismissedFor = db.prepare("SELECT u.id, u.name, u.email FROM password_reset_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ?").get(req.params.id) as { id: string; name: string | null; email: string | null } | undefined;
+  logAction(admin.id, { action: "password.dismiss", schoolId: admin.schoolId, targetType: "student", targetId: dismissedFor?.id ?? null, targetLabel: dismissedFor?.name || dismissedFor?.email || null });
   return res.json({ ok: true });
 });
 
@@ -417,5 +425,18 @@ adminRouter.post("/support", (req, res) => {
   if (!admin) return res.status(403).json({ error: "Admin access required." });
   const result = addSupportMessage(admin.schoolId!, admin.id, "admin", req.body?.body);
   if ("error" in result) return res.status(400).json(result);
+  logAction(admin.id, { action: "support.message", schoolId: admin.schoolId });
   return res.status(201).json(result);
+});
+
+// GET /api/admin/audit?before=&limit=
+// The actions history of this school (its admins and the TawjihIQ team).
+adminRouter.get("/audit", (req, res) => {
+  const admin = requireAdmin(req);
+  if (!admin) return res.status(403).json({ error: "Admin access required." });
+  return res.json(listAudit({
+    schoolId: admin.schoolId!,
+    before: typeof req.query.before === "string" && req.query.before ? req.query.before : undefined,
+    limit: Number(req.query.limit) || 50,
+  }));
 });

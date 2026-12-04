@@ -1,4 +1,6 @@
 import bcrypt from "bcryptjs";
+import { listAudit, logAction } from "../lib/audit";
+import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
 import { Request, Router } from "express";
 import { db } from "../db";
@@ -149,12 +151,13 @@ ownerRouter.delete("/students/:id", (req, res) => {
   const owner = requireOwner(req);
   if (!owner) return res.status(403).json({ error: "Owner access required." });
 
-  const student = db.prepare("SELECT school_id AS schoolId FROM users WHERE id = ? AND role = 'student'").get(req.params.id) as { schoolId: string | null } | undefined;
+  const student = db.prepare("SELECT school_id AS schoolId, name, email FROM users WHERE id = ? AND role = 'student'").get(req.params.id) as { schoolId: string | null; name: string | null; email: string | null } | undefined;
   if (student?.schoolId) {
     db.prepare("UPDATE school_invitations SET status = 'revoked', revoked_at = datetime('now') WHERE used_by_user_id = ?").run(req.params.id);
   }
   const result = db.prepare("DELETE FROM users WHERE id = ? AND role = 'student'").run(req.params.id);
   if (result.changes === 0) return res.status(404).json({ error: "Student not found." });
+  logAction(owner.id, { action: "student.delete", schoolId: student?.schoolId, targetType: "student", targetId: req.params.id, targetLabel: student?.name || student?.email || null, details: { email: student?.email ?? null } });
   if (student?.schoolId) {
     const school = db.prepare("SELECT seats FROM schools WHERE id = ?").get(student.schoolId) as { seats: number } | undefined;
     if (school) syncSchoolInvitations(student.schoolId, school.seats);
@@ -179,6 +182,7 @@ ownerRouter.post("/schools", (req, res) => {
     "INSERT INTO schools (id, name, code, plan, seats) VALUES (?, ?, ?, ?, ?)"
   ).run(id, name, code, plan, seats);
   syncSchoolInvitations(id, seats);
+  logAction(owner.id, { action: "school.create", schoolId: id, targetType: "school", targetId: id, targetLabel: name, details: { plan, seats, code } });
 
   return res.status(201).json({ school: { id, name, code, plan, seats, students: 0, admins: 0, supportEmail: null, supportPhone: null } });
 });
@@ -190,13 +194,15 @@ ownerRouter.post("/schools/:id/admin", async (req, res) => {
   if (!owner) return res.status(403).json({ error: "Owner access required." });
 
   const schoolId = req.params.id;
-  const name = String(req.body?.name ?? "").trim();
+  const name = normalizeName(req.body?.name);
   const email = String(req.body?.email ?? "").trim().toLowerCase();
   const password = String(req.body?.password ?? "");
 
   if (!name || !email || !password) {
     return res.status(400).json({ error: "Name, email and password are required." });
   }
+  const nameError = personNameError(name);
+  if (nameError) return res.status(400).json({ error: nameError });
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
@@ -217,6 +223,7 @@ ownerRouter.post("/schools/:id/admin", async (req, res) => {
   db.prepare(
     "INSERT INTO users (id, name, email, password_hash, role, school_id) VALUES (?, ?, ?, ?, 'admin', ?)"
   ).run(id, name, email, passwordHash, schoolId);
+  logAction(owner.id, { action: "admin.create", schoolId, targetType: "admin", targetId: id, targetLabel: name, details: { email } });
 
   return res.status(201).json({ admin: { id, name, email } });
 });
@@ -248,6 +255,7 @@ ownerRouter.post("/schools/:id/invitations/:invitationId/replace", (req, res) =>
   if (!owner) return res.status(403).json({ error: "Owner access required." });
   const invitation = replaceInvitation(req.params.id, req.params.invitationId);
   if (!invitation) return res.status(400).json({ error: "Only unused invitations can be replaced." });
+  logAction(owner.id, { action: "invitation.replace", schoolId: req.params.id, targetType: "invitation", targetId: req.params.invitationId });
   return res.status(201).json({ invitation });
 });
 
@@ -267,8 +275,9 @@ ownerRouter.patch("/admins/:id", async (req, res) => {
   let nextHash = row.password_hash;
 
   if (req.body?.name !== undefined) {
-    const name = String(req.body.name).trim();
-    if (!name) return res.status(400).json({ error: "Name cannot be empty." });
+    const name = normalizeName(req.body.name);
+    const nameError = personNameError(name);
+    if (nameError) return res.status(400).json({ error: nameError });
     nextName = name;
   }
   if (req.body?.email !== undefined) {
@@ -292,6 +301,13 @@ ownerRouter.patch("/admins/:id", async (req, res) => {
     nextHash,
     adminId
   );
+  const changes: Record<string, [string, string]> = {};
+  if (nextName !== row.name) changes.name = [row.name, nextName];
+  if (nextEmail !== row.email) changes.email = [row.email, nextEmail];
+  const adminSchool = db.prepare("SELECT school_id AS schoolId FROM users WHERE id = ?").get(adminId) as { schoolId: string | null } | undefined;
+  if (Object.keys(changes).length || nextHash !== row.password_hash) {
+    logAction(owner.id, { action: "admin.update", schoolId: adminSchool?.schoolId, targetType: "admin", targetId: adminId, targetLabel: nextName, details: { changes, passwordChanged: nextHash !== row.password_hash } });
+  }
   return res.json({ admin: { id: adminId, name: nextName, email: nextEmail } });
 });
 
@@ -300,8 +316,10 @@ ownerRouter.delete("/admins/:id", (req, res) => {
   const owner = requireOwner(req);
   if (!owner) return res.status(403).json({ error: "Owner access required." });
 
+  const adminRow = db.prepare("SELECT name, email, school_id AS schoolId FROM users WHERE id = ? AND role = 'admin'").get(req.params.id) as { name: string | null; email: string | null; schoolId: string | null } | undefined;
   const result = db.prepare("DELETE FROM users WHERE id = ? AND role = 'admin'").run(req.params.id);
   if (result.changes === 0) return res.status(404).json({ error: "Admin not found." });
+  logAction(owner.id, { action: "admin.delete", schoolId: adminRow?.schoolId, targetType: "admin", targetId: req.params.id, targetLabel: adminRow?.name || adminRow?.email || null, details: { email: adminRow?.email ?? null } });
   return res.json({ ok: true });
 });
 
@@ -353,6 +371,15 @@ ownerRouter.patch("/schools/:id", (req, res) => {
     schoolId
   );
   syncSchoolInvitations(schoolId, nextSeats);
+  const schoolChanges: Record<string, [unknown, unknown]> = {};
+  if (nextName !== row.name) schoolChanges.name = [row.name, nextName];
+  if (nextPlan !== row.plan) schoolChanges.plan = [row.plan, nextPlan];
+  if (nextSeats !== row.seats) schoolChanges.seats = [row.seats, nextSeats];
+  if (nextSupportEmail !== row.supportEmail) schoolChanges.supportEmail = [row.supportEmail, nextSupportEmail];
+  if (nextSupportPhone !== row.supportPhone) schoolChanges.supportPhone = [row.supportPhone, nextSupportPhone];
+  if (Object.keys(schoolChanges).length) {
+    logAction(owner.id, { action: "school.update", schoolId, targetType: "school", targetId: schoolId, targetLabel: nextName, details: { changes: schoolChanges } });
+  }
   return res.json({ school: { id: schoolId, name: nextName, code: row.code, plan: nextPlan, seats: nextSeats, supportEmail: nextSupportEmail, supportPhone: nextSupportPhone } });
 });
 
@@ -363,7 +390,7 @@ ownerRouter.delete("/schools/:id", (req, res) => {
   if (!owner) return res.status(403).json({ error: "Owner access required." });
 
   const schoolId = req.params.id;
-  const school = db.prepare("SELECT id FROM schools WHERE id = ?").get(schoolId);
+  const school = db.prepare("SELECT id, name FROM schools WHERE id = ?").get(schoolId) as { id: string; name: string } | undefined;
   if (!school) return res.status(404).json({ error: "School not found." });
 
   const tx = db.transaction(() => {
@@ -372,6 +399,7 @@ ownerRouter.delete("/schools/:id", (req, res) => {
     db.prepare("DELETE FROM schools WHERE id = ?").run(schoolId);
   });
   tx();
+  logAction(owner.id, { action: "school.delete", schoolId, schoolName: school.name, targetType: "school", targetId: schoolId, targetLabel: school.name });
   return res.json({ ok: true });
 });
 
@@ -410,5 +438,19 @@ ownerRouter.post("/support/:schoolId", (req, res) => {
   if (!schoolExists(req.params.schoolId)) return res.status(404).json({ error: "School not found." });
   const result = addSupportMessage(req.params.schoolId, owner.id, "owner", req.body?.body);
   if ("error" in result) return res.status(400).json(result);
+  logAction(owner.id, { action: "support.message", schoolId: req.params.schoolId });
   return res.status(201).json(result);
+});
+
+// GET /api/owner/audit?schoolId=&role=owner|admin&before=&limit=
+// The full actions history across all schools, newest first.
+ownerRouter.get("/audit", (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  return res.json(listAudit({
+    schoolId: typeof req.query.schoolId === "string" && req.query.schoolId ? req.query.schoolId : undefined,
+    role: typeof req.query.role === "string" ? req.query.role : undefined,
+    before: typeof req.query.before === "string" && req.query.before ? req.query.before : undefined,
+    limit: Number(req.query.limit) || 50,
+  }));
 });

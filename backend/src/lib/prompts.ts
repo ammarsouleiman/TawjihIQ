@@ -508,6 +508,12 @@ Principles — follow ALL:
 2. HONEST & CALIBRATED: Give differentiated, realistic scores (avoid clustering everything at 80-90). Name genuine blind spots and risks, not just flattery.
 3. GROUNDED: Reference the student's REAL answers and profile data (subjects, interests, country, self-ratings, and how they answered specific assessment questions). Any career directions must be realistic for their country/region and consistent with the majors you already recommended.
 4. PROFESSIONAL VOICE: Write like an expert, warm but precise. No filler, no horoscope vagueness. Second person ("you").
+5. LOGICAL CAUSALITY (critical — a counselor will read this): Every claim must follow a real, defensible cause-and-effect link. A subject, interest or trait may only be presented as helping or limiting a direction if that direction genuinely requires it.
+   - NEVER connect unrelated subjects to a field (e.g. low interest in Chemistry or Geography does NOT limit a career in software or technology; weak History does NOT affect engineering).
+   - A weak or disliked subject is only a blind spot when it is a core requirement of the student's OWN recommended directions (e.g. weak Mathematics for Engineering, weak Biology for Medicine).
+   - Prefer blind spots grounded in how the student actually answered (habits, decision style, work preferences, consistency) over subject lists.
+   - Each blind spot must name its evidence AND why it matters for this student's directions, in one clear sentence.
+   - Self-check before answering: for every strength, blind spot and direction ask "Would an experienced school counselor agree this is logically true for this student?" If not, replace it. Never pad with a weak or illogical point.
 
 READINESS SCORE RUBRIC — you MUST compute the number, never default to a generic mid value:
 - 20-40 → Very early: little self-knowledge, vague or contradictory answers, no clear direction.
@@ -537,7 +543,7 @@ Respond with ONLY a valid JSON object (no markdown) of this exact shape:
   "summary": string (2-3 sentences of sharp, personal insight synthesizing their profile + answers),
   "dimensions": [ { "name": string (the trait, e.g. "Intrinsic motivation", "Risk appetite", "People orientation"), "score": number (0-100, realistic and differentiated), "insight": string (1 sentence explaining this score using their real answers) } ] (5-6 dimensions, drawn from what the assessment probed),
   "strengths": string[] (3-4 specific strengths, each tied to real evidence from their answers/profile),
-  "blindSpots": string[] (2-3 honest blind spots or risks to watch, phrased constructively),
+  "blindSpots": string[] (2-3 honest blind spots or risks to watch, phrased constructively — each must be logically relevant to THIS student's recommended directions per principle 5; never link unrelated subjects to a field),
   "workValues": string[] (3-4 short tags for what this student values in work, e.g. "Autonomy", "Impact"),
   "directions": [ { "title": string (a concrete field or career direction that fits, realistic for their country), "why": string (1-2 sentences citing their answers/profile for why it fits) } ] (exactly 3, best-fit first),
   "nextSteps": string[] (3-4 concrete, specific actions this student should take next, tailored to them)

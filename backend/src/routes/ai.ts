@@ -137,7 +137,7 @@ aiRouter.post("/assessment/report", async (req, res) => {
     return res.status(400).json({ error: "Provide assessment answers." });
   }
   try {
-    const result = await chatJSON(assessmentReportMessages(profile, answers, lang, context), 0.7);
+    const result = await chatJSON(assessmentReportMessages(profile, answers, lang, context), 0.4);
     res.json(result);
   } catch (err) {
     console.error("AI assessment report error:", err);

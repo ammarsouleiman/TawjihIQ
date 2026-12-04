@@ -1,4 +1,6 @@
 import bcrypt from "bcryptjs";
+import { logAction } from "../lib/audit";
+import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
 import { Request, Response, Router } from "express";
 import jwt from "jsonwebtoken";
@@ -214,7 +216,7 @@ function profileIsComplete(value: unknown): value is ProfileData {
 // Checks the registration data without creating an account. The frontend uses
 // this before onboarding so an account only exists after profile completion.
 authRouter.post("/signup/validate", (req, res) => {
-  const name = String(req.body?.name ?? "").trim();
+  const name = normalizeName(req.body?.name);
   const email = String(req.body?.email ?? "").trim().toLowerCase();
   const password = String(req.body?.password ?? "");
   const schoolCode = String(req.body?.schoolCode ?? "").trim().toUpperCase();
@@ -223,6 +225,8 @@ authRouter.post("/signup/validate", (req, res) => {
   if (!name || !email || !password) {
     return res.status(400).json({ error: "Name, email and password are required." });
   }
+  const nameError = personNameError(name);
+  if (nameError) return res.status(400).json({ error: nameError });
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
@@ -275,7 +279,7 @@ authRouter.post("/signup/validate", (req, res) => {
 // POST /api/auth/signup  { name, email, password, schoolCode?, profile }
 // The account and completed profile are inserted together at the end of setup.
 authRouter.post("/signup", async (req, res) => {
-  const name = String(req.body?.name ?? "").trim();
+  const name = normalizeName(req.body?.name);
   const email = String(req.body?.email ?? "").trim().toLowerCase();
   const password = String(req.body?.password ?? "");
   const schoolCode = String(req.body?.schoolCode ?? "").trim().toUpperCase();
@@ -286,6 +290,8 @@ authRouter.post("/signup", async (req, res) => {
   if (!name || !email || !password) {
     return res.status(400).json({ error: "Name, email and password are required." });
   }
+  const nameError = personNameError(name);
+  if (nameError) return res.status(400).json({ error: nameError });
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
@@ -406,6 +412,9 @@ authRouter.post("/login", async (req, res) => {
     }
     const user = toPublic(row);
     setSessionCookie(res, signToken(user));
+    if (row.role === "owner" || row.role === "admin") {
+      logAction(row.id, { action: "auth.login", schoolId: row.school_id ?? null, targetType: "account", targetId: row.id, targetLabel: row.name });
+    }
     return res.json({ user: sessionUser(row) });
   } catch (err) {
     console.error("Login error:", err);
@@ -472,6 +481,9 @@ authRouter.post("/complete-password-change", async (req, res) => {
       "UPDATE users SET password_hash = ?, must_change_password = 0, temp_password_expires_at = NULL WHERE id = ?"
     ).run(hash, userId);
     db.prepare("UPDATE password_reset_requests SET temp_password_enc = NULL WHERE user_id = ?").run(userId);
+    if (row.role === "owner" || row.role === "admin") {
+      logAction(row.id, { action: "auth.password_change", schoolId: row.school_id ?? null, targetType: "account", targetId: row.id, targetLabel: row.name });
+    }
     return res.json({ user: { ...toPublic(row), mustChangePassword: false } });
   } catch (err) {
     console.error("Complete password change error:", err);
@@ -573,6 +585,12 @@ authRouter.patch("/profile", (req, res) => {
     .get(userId) as Pick<UserRow, "profile"> | undefined;
   if (!row) return res.status(404).json({ error: "Account not found." });
 
+  // The student's display name lives in the profile too: validate it the same way.
+  if ((patch as ProfileData).fullName !== undefined) {
+    const nameError = personNameError((patch as ProfileData).fullName);
+    if (nameError) return res.status(400).json({ error: nameError });
+    (patch as ProfileData).fullName = normalizeName((patch as ProfileData).fullName);
+  }
   const nextProfile = { ...parseProfile(row.profile), ...(patch as ProfileData) };
   db.prepare("UPDATE users SET profile = ? WHERE id = ?").run(
     JSON.stringify(nextProfile),
@@ -627,8 +645,9 @@ authRouter.patch("/me", async (req, res) => {
 
   try {
     if (hasName) {
-      const name = String(req.body.name ?? "").trim();
-      if (!name) return res.status(400).json({ error: "Name cannot be empty." });
+      const name = normalizeName(req.body.name);
+      const nameError = personNameError(name);
+      if (nameError) return res.status(400).json({ error: nameError });
       nextName = name;
     }
 
