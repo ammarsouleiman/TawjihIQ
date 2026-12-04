@@ -24,7 +24,7 @@ function resolveDbPath(): string {
   return path.join(__dirname, "..", "..", "data.db");
 }
 
-const dbPath = resolveDbPath();
+export const dbPath = resolveDbPath();
 const dbDir = path.dirname(dbPath);
 if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });

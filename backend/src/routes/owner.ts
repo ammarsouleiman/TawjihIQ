@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { backupPath, createBackup, listBackups } from "../lib/backup";
 import { listAudit, logAction } from "../lib/audit";
 import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
@@ -453,4 +454,37 @@ ownerRouter.get("/audit", (req, res) => {
     before: typeof req.query.before === "string" && req.query.before ? req.query.before : undefined,
     limit: Number(req.query.limit) || 50,
   }));
+});
+
+// ---- Database backups (owner only) -------------------------------------------
+// GET /api/owner/backups — snapshots kept on the server, newest first.
+ownerRouter.get("/backups", (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  return res.json({ backups: listBackups() });
+});
+
+// POST /api/owner/backups — create a verified snapshot now.
+ownerRouter.post("/backups", async (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  try {
+    const backup = await createBackup();
+    logAction(owner.id, { action: "backup.create", targetLabel: backup.name, details: { size: backup.size } });
+    return res.status(201).json({ backup });
+  } catch (err) {
+    console.error("Backup error:", err);
+    return res.status(500).json({ error: "Could not create the backup." });
+  }
+});
+
+// GET /api/owner/backups/:name — download one snapshot (contains all data: keep it safe).
+ownerRouter.get("/backups/:name", (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  const file = backupPath(req.params.name);
+  if (!file) return res.status(404).json({ error: "Backup not found." });
+  logAction(owner.id, { action: "backup.download", targetLabel: req.params.name });
+  res.set("Cache-Control", "no-store");
+  return res.download(file, req.params.name);
 });

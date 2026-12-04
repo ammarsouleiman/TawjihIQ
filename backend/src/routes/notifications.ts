@@ -12,68 +12,68 @@ type NotifPrefs = {
   tips?: boolean;
 };
 
-type Localized = { en: string; ar: string };
+type Localized = { en: string; ar: string; fr: string };
 type Built = { id: string; pref: keyof NotifPrefs; target: string; title: Localized; body: Localized; time: Localized };
 
 const eventCatalog = {
   assessment_created: {
     pref: "updates", target: "assessment",
-    title: { en: "Your assessment is ready", ar: "تقييمك أصبح جاهزًا" },
-    body: { en: "Your personalized assessment questions were created. You can start whenever you're ready.", ar: "تم إنشاء أسئلة تقييمك المخصصة، ويمكنك البدء عندما تكون جاهزًا." },
+    title: { en: "Your assessment is ready", ar: "تقييمك أصبح جاهزًا", fr: "Votre évaluation est prête" },
+    body: { en: "Your personalized assessment questions were created. You can start whenever you're ready.", ar: "تم إنشاء أسئلة تقييمك المخصصة، ويمكنك البدء عندما تكون جاهزًا.", fr: "Vos questions d'évaluation personnalisées ont été créées. Vous pouvez commencer quand vous le souhaitez." },
   },
   assessment_completed: {
     pref: "updates", target: "assessmentReport",
-    title: { en: "Assessment completed", ar: "اكتمل التقييم" },
-    body: { en: "Great work — your answers were saved and your assessment results are being prepared.", ar: "عمل رائع — تم حفظ إجاباتك ويجري إعداد نتائج تقييمك." },
+    title: { en: "Assessment completed", ar: "اكتمل التقييم", fr: "Évaluation terminée" },
+    body: { en: "Great work — your answers were saved and your assessment results are being prepared.", ar: "عمل رائع — تم حفظ إجاباتك ويجري إعداد نتائج تقييمك.", fr: "Bravo — vos réponses ont été enregistrées et vos résultats sont en cours de préparation." },
   },
   assessment_report_ready: {
     pref: "updates", target: "assessmentReport",
-    title: { en: "Your assessment results are ready", ar: "نتائج تقييمك جاهزة" },
-    body: { en: "Your personalized strengths, traits, and career directions are ready to review.", ar: "نقاط قوتك وسماتك واتجاهاتك المهنية المخصصة أصبحت جاهزة للمراجعة." },
+    title: { en: "Your assessment results are ready", ar: "نتائج تقييمك جاهزة", fr: "Les résultats de votre évaluation sont prêts" },
+    body: { en: "Your personalized strengths, traits, and career directions are ready to review.", ar: "نقاط قوتك وسماتك واتجاهاتك المهنية المخصصة أصبحت جاهزة للمراجعة.", fr: "Vos points forts, vos traits et vos orientations professionnelles personnalisés sont prêts à être consultés." },
   },
   recommendations_ready: {
     pref: "updates", target: "results",
-    title: { en: "Your major matches are ready", ar: "تخصصاتك المطابقة جاهزة" },
-    body: { en: "TawjihIQ completed your personalized major recommendations.", ar: "أكمل توجيه توصيات التخصصات المخصصة لك." },
+    title: { en: "Your major matches are ready", ar: "تخصصاتك المطابقة جاهزة", fr: "Vos spécialisations recommandées sont prêtes" },
+    body: { en: "TawjihIQ completed your personalized major recommendations.", ar: "أكمل توجيه توصيات التخصصات المخصصة لك.", fr: "TawjihIQ a terminé vos recommandations de spécialisations personnalisées." },
   },
   market_ready: {
     pref: "updates", target: "market",
-    title: { en: "Job-market analysis ready", ar: "تحليل سوق العمل جاهز" },
-    body: { en: "New demand and career-trend insights were generated for your fields.", ar: "تم إنشاء رؤى جديدة حول الطلب واتجاهات المهن في مجالاتك." },
+    title: { en: "Job-market analysis ready", ar: "تحليل سوق العمل جاهز", fr: "Analyse du marché du travail prête" },
+    body: { en: "New demand and career-trend insights were generated for your fields.", ar: "تم إنشاء رؤى جديدة حول الطلب واتجاهات المهن في مجالاتك.", fr: "De nouvelles analyses de la demande et des tendances des métiers ont été générées pour vos domaines." },
   },
   scholarships_ready: {
     pref: "updates", target: "scholarships",
-    title: { en: "Scholarship matches are ready", ar: "المنح المطابقة جاهزة" },
-    body: { en: "A new set of funding opportunities was generated for your profile.", ar: "تم إنشاء مجموعة جديدة من فرص التمويل المناسبة لملفك." },
+    title: { en: "Scholarship matches are ready", ar: "المنح المطابقة جاهزة", fr: "Vos bourses recommandées sont prêtes" },
+    body: { en: "A new set of funding opportunities was generated for your profile.", ar: "تم إنشاء مجموعة جديدة من فرص التمويل المناسبة لملفك.", fr: "Une nouvelle sélection d'opportunités de financement a été générée pour votre profil." },
   },
   comparison_ready: {
     pref: "updates", target: "compare",
-    title: { en: "Your major comparison is ready", ar: "مقارنة التخصصات جاهزة" },
-    body: { en: "The selected majors were compared side by side to help you decide.", ar: "تمت مقارنة التخصصات المختارة جنبًا إلى جنب لمساعدتك في القرار." },
+    title: { en: "Your major comparison is ready", ar: "مقارنة التخصصات جاهزة", fr: "Votre comparaison de spécialisations est prête" },
+    body: { en: "The selected majors were compared side by side to help you decide.", ar: "تمت مقارنة التخصصات المختارة جنبًا إلى جنب لمساعدتك في القرار.", fr: "Les spécialisations choisies ont été comparées côte à côte pour vous aider à décider." },
   },
   major_saved: {
     pref: "tips", target: "shortlist",
-    title: { en: "Major saved", ar: "تم حفظ التخصص" },
-    body: { en: "A major was added to your shortlist.", ar: "تمت إضافة تخصص إلى قائمتك المحفوظة." },
+    title: { en: "Major saved", ar: "تم حفظ التخصص", fr: "Spécialisation enregistrée" },
+    body: { en: "A major was added to your shortlist.", ar: "تمت إضافة تخصص إلى قائمتك المحفوظة.", fr: "Une spécialisation a été ajoutée à votre sélection." },
   },
   scholarship_saved: {
     pref: "tips", target: "shortlist",
-    title: { en: "Scholarship saved", ar: "تم حفظ المنحة" },
-    body: { en: "A scholarship was added to your saved opportunities.", ar: "تمت إضافة منحة إلى الفرص المحفوظة لديك." },
+    title: { en: "Scholarship saved", ar: "تم حفظ المنحة", fr: "Bourse enregistrée" },
+    body: { en: "A scholarship was added to your saved opportunities.", ar: "تمت إضافة منحة إلى الفرص المحفوظة لديك.", fr: "Une bourse a été ajoutée à vos opportunités enregistrées." },
   },
 } as const satisfies Record<string, { pref: keyof NotifPrefs; target: string; title: Localized; body: Localized }>;
 
 type NotificationEvent = keyof typeof eventCatalog;
 
-function relativeTime(value: string, lang: "en" | "ar"): string {
+function relativeTime(value: string, lang: "en" | "ar" | "fr"): string {
   const parsed = new Date(`${value.replace(" ", "T")}Z`).getTime();
   const minutes = Math.max(0, Math.floor((Date.now() - parsed) / 60000));
-  if (minutes < 1) return lang === "ar" ? "الآن" : "Just now";
-  if (minutes < 60) return lang === "ar" ? `منذ ${minutes} د` : `${minutes}m ago`;
+  if (minutes < 1) return lang === "ar" ? "الآن" : lang === "fr" ? "À l'instant" : "Just now";
+  if (minutes < 60) return lang === "ar" ? `منذ ${minutes} د` : lang === "fr" ? `Il y a ${minutes} min` : `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return lang === "ar" ? `منذ ${hours} س` : `${hours}h ago`;
+  if (hours < 24) return lang === "ar" ? `منذ ${hours} س` : lang === "fr" ? `Il y a ${hours} h` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  return lang === "ar" ? `منذ ${days} ي` : `${days}d ago`;
+  return lang === "ar" ? `منذ ${days} ي` : lang === "fr" ? `Il y a ${days} j` : `${days}d ago`;
 }
 
 // POST /api/notifications/event
@@ -120,7 +120,7 @@ notificationsRouter.post("/read", (req, res) => {
   return res.json({ ok: true });
 });
 
-// GET /api/notifications?lang=en|ar  (Authorization: Bearer <token>)
+// GET /api/notifications?lang=en|ar|fr  (Authorization: Bearer <token>)
 // Notifications are derived from the signed-in user's profile and filtered by
 // their saved notificationPrefs. Same profile-JSON model as the rest of the
 // app — no separate table.
@@ -134,7 +134,7 @@ notificationsRouter.get("/", (req, res) => {
   if (!row) return res.json([]);
 
   const profile = parseProfile(row.profile);
-  const lang: "en" | "ar" = req.query.lang === "ar" ? "ar" : "en";
+  const lang: "en" | "ar" | "fr" = req.query.lang === "ar" || req.query.lang === "fr" ? req.query.lang : "en";
   const unreadOnly = req.query.unread === "1";
   const prefs = (profile.notificationPrefs ?? {}) as NotifPrefs;
   // Unset prefs default to on (matches the frontend defaults). `push` is the
@@ -192,12 +192,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "complete-profile",
       pref: "reminders",
       target: "setup",
-      title: { en: "Complete your profile", ar: "أكمل ملفك الشخصي" },
+      title: { en: "Complete your profile", ar: "أكمل ملفك الشخصي", fr: "Complétez votre profil" },
       body: {
         en: "Add your details so we can tailor recommendations to you.",
         ar: "أضف بياناتك حتى نخصّص التوصيات بما يناسبك.",
+        fr: "Ajoutez vos informations pour que nous puissions personnaliser vos recommandations.",
       },
-      time: { en: "Reminder", ar: "تذكير" },
+      time: { en: "Reminder", ar: "تذكير", fr: "Rappel" },
     });
   }
 
@@ -206,12 +207,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "take-assessment",
       pref: "reminders",
       target: "assessment",
-      title: { en: "Discover your best-fit major", ar: "اكتشف تخصصك الأنسب" },
+      title: { en: "Discover your best-fit major", ar: "اكتشف تخصصك الأنسب", fr: "Découvrez la spécialisation qui vous correspond" },
       body: {
         en: "Take the quick assessment to unlock personalized recommendations.",
         ar: "أجرِ التقييم السريع للحصول على توصيات مخصّصة.",
+        fr: "Passez l'évaluation rapide pour obtenir des recommandations personnalisées.",
       },
-      time: { en: "Reminder", ar: "تذكير" },
+      time: { en: "Reminder", ar: "تذكير", fr: "Rappel" },
     });
   }
 
@@ -220,12 +222,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "assessment-report",
       pref: "updates",
       target: "assessmentReport",
-      title: { en: "Your personality report is ready", ar: "تقرير شخصيتك جاهز" },
+      title: { en: "Your personality report is ready", ar: "تقرير شخصيتك جاهز", fr: "Votre rapport de personnalité est prêt" },
       body: {
         en: "See the strengths and traits we identified from your assessment.",
         ar: "اطّلع على نقاط القوة والسمات التي حدّدناها من تقييمك.",
+        fr: "Découvrez les points forts et les traits que nous avons identifiés grâce à votre évaluation.",
       },
-      time: { en: "New", ar: "جديد" },
+      time: { en: "New", ar: "جديد", fr: "Nouveau" },
     });
   }
 
@@ -234,12 +237,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "recs-ready",
       pref: "updates",
       target: "results",
-      title: { en: "Your matches are ready", ar: "توصياتك جاهزة" },
+      title: { en: "Your matches are ready", ar: "توصياتك جاهزة", fr: "Vos recommandations sont prêtes" },
       body: {
         en: "We've matched you with majors that fit your profile. Open Majors to explore them.",
         ar: "طابقناك مع تخصصات تناسب ملفك. افتح التخصصات لاستكشافها.",
+        fr: "Nous avons trouvé des spécialisations adaptées à votre profil. Ouvrez Spécialisations pour les découvrir.",
       },
-      time: { en: "New", ar: "جديد" },
+      time: { en: "New", ar: "جديد", fr: "Nouveau" },
     });
   }
 
@@ -248,12 +252,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "market-ready",
       pref: "updates",
       target: "market",
-      title: { en: "Explore your job market", ar: "استكشف سوق العمل" },
+      title: { en: "Explore your job market", ar: "استكشف سوق العمل", fr: "Explorez votre marché du travail" },
       body: {
         en: "Demand and salary insights for your fields are ready to view.",
         ar: "رؤى الطلب والرواتب لمجالاتك جاهزة للعرض.",
+        fr: "Les analyses de la demande et des salaires pour vos domaines sont prêtes.",
       },
-      time: { en: "New", ar: "جديد" },
+      time: { en: "New", ar: "جديد", fr: "Nouveau" },
     });
   }
 
@@ -262,12 +267,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "compare-shortlist",
       pref: "tips",
       target: "shortlist",
-      title: { en: "Compare your shortlist", ar: "قارن قائمتك المختصرة" },
+      title: { en: "Compare your shortlist", ar: "قارن قائمتك المختصرة", fr: "Comparez votre sélection" },
       body: {
         en: `You've saved ${savedMajors.length} majors — compare them side by side to decide.`,
         ar: `حفظت ${savedMajors.length} تخصصات — قارنها جنبًا إلى جنب لتقرّر.`,
+        fr: `Vous avez enregistré ${savedMajors.length} spécialisations — comparez-les côte à côte pour décider.`,
       },
-      time: { en: "Tip", ar: "نصيحة" },
+      time: { en: "Tip", ar: "نصيحة", fr: "Conseil" },
     });
   }
 
@@ -276,12 +282,13 @@ notificationsRouter.get("/", (req, res) => {
       id: "saved-scholarships",
       pref: "tips",
       target: "shortlist",
-      title: { en: "Track your scholarships", ar: "تابع منحك الدراسية" },
+      title: { en: "Track your scholarships", ar: "تابع منحك الدراسية", fr: "Suivez vos bourses" },
       body: {
         en: `You've saved ${savedScholarships.length} scholarship${savedScholarships.length > 1 ? "s" : ""} — keep an eye on their deadlines.`,
         ar: `حفظت ${savedScholarships.length} منحة — تابع مواعيدها النهائية.`,
+        fr: `Vous avez enregistré ${savedScholarships.length} bourse${savedScholarships.length > 1 ? "s" : ""} — surveillez leurs dates limites.`,
       },
-      time: { en: "Tip", ar: "نصيحة" },
+      time: { en: "Tip", ar: "نصيحة", fr: "Conseil" },
     });
   }
 

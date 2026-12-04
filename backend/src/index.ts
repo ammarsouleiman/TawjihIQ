@@ -1,6 +1,7 @@
 import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
+import { startBackupSchedule } from "./lib/backup";
 import { router as apiRouter } from "./routes";
 
 dotenv.config();
@@ -42,6 +43,8 @@ app.use("/api", apiRouter);
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "TawjihIQ API" });
 });
+
+startBackupSchedule();
 
 app.listen(PORT, () => {
   console.log(`TawjihIQ backend running on port ${PORT}`);

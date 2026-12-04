@@ -18,11 +18,11 @@ import {
 export const aiRouter = Router();
 
 function getLang(value: unknown): Lang {
-  return value === "ar" ? "ar" : "en";
+  return value === "ar" || value === "fr" ? value : "en";
 }
 
 // POST /api/ai/recommendations
-// body: { profile: {...}, lang?: "en" | "ar" }
+// body: { profile: {...}, lang?: "en" | "ar" | "fr" }
 aiRouter.post("/recommendations", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -60,7 +60,7 @@ aiRouter.post("/daily-insight", async (req, res) => {
 });
 
 // POST /api/ai/market
-// body: { profile: {...}, lang?: "en" | "ar" }
+// body: { profile: {...}, lang?: "en" | "ar" | "fr" }
 aiRouter.post("/market", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -74,7 +74,7 @@ aiRouter.post("/market", async (req, res) => {
 });
 
 // POST /api/ai/scholarships
-// body: { profile: {...}, lang?: "en" | "ar" }
+// body: { profile: {...}, lang?: "en" | "ar" | "fr" }
 // Live web search of official sources first; honest fallback if unavailable.
 // Results are stable: they only change when the student asks for a refresh.
 aiRouter.post("/scholarships", async (req, res) => {
@@ -89,7 +89,7 @@ aiRouter.post("/scholarships", async (req, res) => {
 });
 
 // POST /api/ai/compare
-// body: { profile: {...}, majors: string[], lang?: "en" | "ar" }
+// body: { profile: {...}, majors: string[], lang?: "en" | "ar" | "fr" }
 aiRouter.post("/compare", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -110,7 +110,7 @@ aiRouter.post("/compare", async (req, res) => {
 });
 
 // POST /api/ai/assessment/questions
-// body: { profile: {...}, lang?: "en" | "ar", context?: {...} }
+// body: { profile: {...}, lang?: "en" | "ar" | "fr", context?: {...} }
 aiRouter.post("/assessment/questions", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -125,7 +125,7 @@ aiRouter.post("/assessment/questions", async (req, res) => {
 });
 
 // POST /api/ai/assessment/report
-// body: { profile: {...}, answers: {question, answer, dimension?}[], lang?: "en" | "ar", context?: {...} }
+// body: { profile: {...}, answers: {question, answer, dimension?}[], lang?: "en" | "ar" | "fr", context?: {...} }
 aiRouter.post("/assessment/report", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -146,7 +146,7 @@ aiRouter.post("/assessment/report", async (req, res) => {
 });
 
 // POST /api/ai/translate
-// body: { data: any, lang?: "en" | "ar", preserve?: string[] }
+// body: { data: any, lang?: "en" | "ar" | "fr", preserve?: string[] }
 // Localizes already-generated content WITHOUT regenerating it: only the
 // human-readable text is translated; numbers, scores and enums stay identical.
 aiRouter.post("/translate", async (req, res) => {
@@ -168,7 +168,7 @@ aiRouter.post("/translate", async (req, res) => {
 });
 
 // POST /api/ai/chat-suggestions
-// body: { profile: {...}, lang?: "en" | "ar" }
+// body: { profile: {...}, lang?: "en" | "ar" | "fr" }
 aiRouter.post("/chat-suggestions", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);
@@ -182,7 +182,7 @@ aiRouter.post("/chat-suggestions", async (req, res) => {
 });
 
 // POST /api/ai/chat
-// body: { messages: {role, content}[], profile?: {...}, lang?: "en" | "ar" }
+// body: { messages: {role, content}[], profile?: {...}, lang?: "en" | "ar" | "fr" }
 aiRouter.post("/chat", async (req, res) => {
   const profile = (req.body?.profile ?? {}) as UserProfile;
   const lang = getLang(req.body?.lang);

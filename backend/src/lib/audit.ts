@@ -43,7 +43,9 @@ export type AuditAction =
   | "invitation.replace"
   | "password.issue"
   | "password.dismiss"
-  | "support.message";
+  | "support.message"
+  | "backup.create"
+  | "backup.download";
 
 export type AuditEntryInput = {
   action: AuditAction;

@@ -4,10 +4,10 @@ import { ChatMessage } from "./openai";
 // It is intentionally loose so the frontend can send any captured fields.
 export type UserProfile = Record<string, unknown>;
 
-export type Lang = "en" | "ar";
+export type Lang = "en" | "ar" | "fr";
 
 function langName(lang: Lang) {
-  return lang === "ar" ? "Arabic" : "English";
+  return lang === "ar" ? "Arabic" : lang === "fr" ? "French" : "English";
 }
 
 const MAJOR_SHAPE = `Each major object MUST have exactly these fields:
