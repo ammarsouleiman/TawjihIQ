@@ -1,6 +1,7 @@
 import { ChatMessage } from "./openai";
 
-// The profile is whatever the client collected during onboarding + assessment.
+// The profile is whatever the client collected during onboarding (plus a
+// compact `aiContext` digest of the student's matches and plan).
 // It is intentionally loose so the frontend can send any captured fields.
 export type UserProfile = Record<string, unknown>;
 
@@ -25,7 +26,7 @@ const MAJOR_SHAPE = `Each major object MUST have exactly these fields:
   "salary": one of "Medium" | "High" | "Very High",
   "duration": string (e.g. "4 years"),
   "overview": string (2-3 factual sentences about what this major actually involves — no fluff),
-  "personality": string (the personality type that fits, tied to the student's assessment answers),
+  "personality": string (the personality type that fits, tied to the student's stated personality and work style),
   "subjects": string[] (required school subjects; flag any that appear in the student's weak subjects),
   "universities": array RANKED best-to-weakest FOR THIS MAJOR, each object { "rank": number (1 = best), "name": string (a REAL, correctly-named university actually located in the student's country/region — never invent one), "note": string (one short sentence on why it ranks here for THIS major: program reputation/strength, accreditation, or outcomes) }. Provide 4-6 universities sorted by rank ascending (best first). Base the ranking on the specific major's program quality in that country, not generic prestige,
   "pros": string[] (2-3 honest advantages for THIS student),
@@ -100,7 +101,7 @@ Write ALL human-readable text in ${langName(lang)}.`,
     },
     {
       role: "user",
-      content: `Here is the student's profile and assessment answers (JSON):
+      content: `Here is the student's profile (JSON):
 
 ${JSON.stringify(profile, null, 2)}
 
@@ -133,7 +134,7 @@ export function dailyInsightMessages(
   return [
     {
       role: "system",
-      content: `You are TawjihIQ's daily career coach. Give ONE fresh, highly personalized and practical insight for a student. Ground it only in their real profile, assessment and recommendations. Never invent grades, achievements, deadlines or statistics. Do not give generic motivational advice. Keep it concise and useful. Write all human-readable text in ${langName(lang)}.`,
+      content: `You are TawjihIQ's daily career coach. Give ONE fresh, highly personalized and practical insight for a student. Ground it only in their real profile, plan and recommendations. Never invent grades, achievements, deadlines or statistics. Do not give generic motivational advice. Keep it concise and useful. Write all human-readable text in ${langName(lang)}.`,
     },
     {
       role: "user",
@@ -275,6 +276,7 @@ How you answer:
 - Personalize every answer to THIS student using their profile below — reference their real GPA, subjects, interests, personality, and country when relevant.
 - Be practical and specific: give concrete steps, real university/course names, and realistic expectations. No generic filler.
 - Be honest about trade-offs. Stay concise and easy to follow.
+- "aiContext" in the profile summarizes their major matches and their plan ("planTargets" with current readiness, "openPlanTasks" still to do). When relevant, connect your advice to that plan: help them complete their open tasks and raise their readiness for their main goal.
 
 Student profile (JSON):
 ${JSON.stringify(profile, null, 2)}
@@ -283,104 +285,22 @@ Always reply in ${langName(lang)}.`,
   };
 }
 
-/**
- * Ask the model to GENERATE an adaptive assessment tailored to what it already
- * understands about this specific student. The questions must probe the gaps,
- * tensions and ambiguities in their profile — not generic personality trivia.
- * When `context` (what the AI already concluded about the student — their
- * recommended majors, strengths, gaps and summary) is provided, the questions
- * MUST build directly on that knowledge.
- */
-export function assessmentQuestionsMessages(
-  profile: UserProfile,
-  lang: Lang,
-  context?: unknown
-): ChatMessage[] {
-  const contextBlock =
-    context && typeof context === "object"
-      ? `\n\nWhat you (the AI) have ALREADY concluded about this student from your earlier analysis (their recommended majors, detected strengths, gaps and summary) — the assessment MUST build on THIS knowledge:\n${JSON.stringify(context, null, 2)}`
-      : "";
-
-  // A fresh session id + a rotating set of "lenses" so every assessment the
-  // student takes explores them from genuinely new angles instead of repeating.
-  const seed = Math.random().toString(36).slice(2, 10);
-  const lensPool = [
-    "intrinsic motivation & what truly energizes them",
-    "risk appetite & tolerance for uncertainty",
-    "people-vs-things and social orientation",
-    "structure vs autonomy at work",
-    "resilience & how they respond to setbacks",
-    "long-term vision & ambition",
-    "core values & what 'meaningful work' means to them",
-    "leadership & collaboration style",
-    "hands-on/practical vs abstract/theoretical thinking",
-    "creativity vs analytical rigor",
-    "learning style & how they master new things",
-    "financial security vs impact-driven priorities",
-    "decision-making style under pressure",
-    "work environment & lifestyle preferences (pace, location, stability)",
-    "self-awareness & how realistically they see their own abilities",
-    "curiosity & openness to unfamiliar fields",
-  ];
-  const focusLenses = [...lensPool]
-    .sort(() => Math.random() - 0.5)
-    .slice(0, 8)
-    .join("; ");
-
-  return [
-    {
-      role: "system",
-      content: `You are TawjihIQ, an expert career psychologist and academic counselor. Your job is to design a SHARP, ADAPTIVE assessment for ONE specific student, built entirely from EVERYTHING you already understand about them — their profile AND the conclusions you previously reached about their best-fit majors, strengths and gaps.
-
-Principles — follow ALL:
-1. PERSONALIZED: Read the profile AND your prior conclusions as the single source of truth. Every question must clearly target THIS student — probe their real subjects, interests, self-rated skills, stated personality, chosen fields, work-style preference, country, ambitions, and the specific majors/strengths/gaps you already identified for them.
-2. PROBE THE GAPS: Do NOT ask generic quiz questions. Focus on the tensions, contradictions and unknowns in their profile and in your recommendations (e.g. a student who rates coding high but prefers field work; strong grades but unclear motivation; a top-recommended major that clashes with a stated preference). Each question should reveal something NOT already stated.
-3. DECISION-USEFUL & BROAD: Each question maps to ONE career-relevant dimension. Across the whole assessment, cover MANY DIFFERENT dimensions — never two questions probing the same thing. Depth AND breadth.
-4. NATURAL & CONCISE: Questions read like a thoughtful counselor speaking to the student, in the second person. Options must be concrete, mutually distinct, and free of "right answers".
-5. FRESH EVERY TIME: Each assessment session must feel new — vary the scenarios, wording, ordering and angles so a student who retakes it gets a genuinely different, non-repetitive experience.
-
-Write ALL human-readable text in ${langName(lang)}.`,
-    },
-    {
-      role: "user",
-      content: `Student profile (JSON):
-
-${JSON.stringify(profile, null, 2)}${contextBlock}
-
-This is a BRAND-NEW assessment session (session id: ${seed}). Generate a genuinely fresh set of questions — do NOT reuse the wording, ordering or scenarios of any previous assessment. Approach this student from new angles.
-
-For THIS session, lean especially into these lenses (while still covering a broad spread of dimensions): ${focusLenses}.
-
-Design a deep, tailored assessment of AT LEAST 20 questions (aim for 20 to 24) for THIS student, drawing on everything you know about them. Vary the format: use a balanced mix of "choice" and "scale" questions. Make several questions directly reference concrete things — their real profile answers AND the majors/strengths you already identified for them.
-
-Respond with ONLY a valid JSON object (no markdown) of this exact shape:
-{
-  "intro": string (1 warm sentence, second person, naming something you noticed about this student and why these questions will help),
-  "questions": [
-    {
-      "id": string (short slug, e.g. "motivation"),
-      "type": "choice" | "scale",
-      "prompt": string (the question, addressed directly to the student),
-      "dimension": string (the career-relevant trait this measures, 1-3 words),
-      "options": string[] (ONLY for "choice": 3-4 concrete, distinct answers; omit or use [] for "scale"),
-      "scaleLabels": { "low": string, "high": string } (ONLY for "scale": short labels for the 1 and 5 ends; omit for "choice")
-    }
-  ]
-}
-Provide AT LEAST 20 questions (aim for 20-24), each on a DIFFERENT dimension. All human-readable text must be in ${langName(lang)}.`,
-    },
-  ];
-}
-
 /** A compact, privacy-light summary of the student for scholarship search. */
 export function scholarshipStudentSummary(profile: UserProfile) {
   const p = profile as Record<string, unknown>;
   const str = (k: string) => (typeof p[k] === "string" ? (p[k] as string).trim() : "");
   const list = (k: string) => (Array.isArray(p[k]) ? (p[k] as unknown[]).filter((x) => typeof x === "string").slice(0, 6) : []);
+  // Prefer the compact digest the client sends; fall back to stored recommendations.
+  const ctx = (p.aiContext && typeof p.aiContext === "object" ? p.aiContext : {}) as {
+    recommendedMajors?: { name?: string }[];
+    planTargets?: { major?: string; university?: string }[];
+  };
   const recByLang = (p.recommendationsByLang ?? {}) as Record<string, { majors?: { name?: string; match?: number }[] }>;
   const anyRec = Object.values(recByLang)[0];
-  const topMajors = (anyRec?.majors ?? []).slice(0, 3).map((m) => m?.name).filter(Boolean);
-  const report = (p.assessmentReport ?? null) as { archetype?: { title?: string }; strengths?: string[] } | null;
+  const topMajors = (Array.isArray(ctx.recommendedMajors) ? ctx.recommendedMajors : anyRec?.majors ?? [])
+    .slice(0, 3).map((m) => m?.name).filter((n): n is string => typeof n === "string" && !!n);
+  const goals = (Array.isArray(ctx.planTargets) ? ctx.planTargets : [])
+    .slice(0, 3).map((g) => [g?.major, g?.university].filter(Boolean).join(" @ ")).filter(Boolean);
   return {
     country: str("country") || "Lebanon",
     city: str("city"),
@@ -396,8 +316,7 @@ export function scholarshipStudentSummary(profile: UserProfile) {
     preferredStudyCountry: str("futureCountry"),
     preferredLanguage: str("preferredLanguage"),
     topMatchedMajors: topMajors,
-    profileType: report?.archetype?.title ?? "",
-    strengths: Array.isArray(report?.strengths) ? report!.strengths!.slice(0, 4) : [],
+    targetGoals: goals,
   };
 }
 
@@ -483,73 +402,152 @@ export function scholarshipsMessages(profile: UserProfile, lang: Lang): ChatMess
   ];
 }
 
-/**
- * Ask the model to turn the student's assessment answers (plus their profile
- * and everything the AI already concluded about them) into a rich, professional
- * Career Assessment Report — the flagship assessment output.
- */
-export function assessmentReportMessages(
-  profile: UserProfile,
-  answers: { question: string; answer: string; dimension?: string }[],
-  lang: Lang,
-  context?: unknown
-): ChatMessage[] {
-  const contextBlock =
-    context && typeof context === "object"
-      ? `\n\nWhat you (the AI) ALREADY concluded about this student earlier (recommended majors, strengths, gaps, summary) — weave this into the report so it feels like one coherent, deep understanding of them:\n${JSON.stringify(context, null, 2)}`
-      : "";
-  return [
-    {
-      role: "system",
-      content: `You are TawjihIQ, a senior career psychologist producing a premium, professional Career Assessment Report for ONE student. This report is the flagship assessment output — it must feel astonishingly personal, insightful and genuinely useful, like a report a paid expert would write after a deep session.
+// ---- My plan: readiness + dated action plan -----------------------------------
 
-Principles — follow ALL:
-1. SYNTHESIZE, don't repeat: Combine the profile, your prior conclusions AND the assessment answers into fresh insight. Tell the student something about themselves they would not have articulated — connect dots between their answers, subjects, skills, personality and the majors you recommended.
-2. HONEST & CALIBRATED: Give differentiated, realistic scores (avoid clustering everything at 80-90). Name genuine blind spots and risks, not just flattery.
-3. GROUNDED: Reference the student's REAL answers and profile data (subjects, interests, country, self-ratings, and how they answered specific assessment questions). Any career directions must be realistic for their country/region and consistent with the majors you already recommended.
-4. PROFESSIONAL VOICE: Write like an expert, warm but precise. No filler, no horoscope vagueness. Second person ("you").
-5. LOGICAL CAUSALITY (critical — a counselor will read this): Every claim must follow a real, defensible cause-and-effect link. A subject, interest or trait may only be presented as helping or limiting a direction if that direction genuinely requires it.
-   - NEVER connect unrelated subjects to a field (e.g. low interest in Chemistry or Geography does NOT limit a career in software or technology; weak History does NOT affect engineering).
-   - A weak or disliked subject is only a blind spot when it is a core requirement of the student's OWN recommended directions (e.g. weak Mathematics for Engineering, weak Biology for Medicine).
-   - Prefer blind spots grounded in how the student actually answered (habits, decision style, work preferences, consistency) over subject lists.
-   - Each blind spot must name its evidence AND why it matters for this student's directions, in one clear sentence.
-   - Self-check before answering: for every strength, blind spot and direction ask "Would an experienced school counselor agree this is logically true for this student?" If not, replace it. Never pad with a weak or illogical point.
+/** What the plan engine knows about one chosen target. */
+export type PlanTargetInput = {
+  majorId: string;
+  major: string;
+  category: string;
+  requiredSubjects: string[];
+  keySkills: string[];
+  /** The university the student chose, or "" for "best fit for me". */
+  university: string;
+  /** Real universities offering the major (from the recommendations). */
+  candidateUniversities: string[];
+};
 
-READINESS SCORE RUBRIC — you MUST compute the number, never default to a generic mid value:
-- 20-40 → Very early: little self-knowledge, vague or contradictory answers, no clear direction.
-- 41-60 → Exploring: some interests emerging but notable gaps, indecision or inconsistency.
-- 61-75 → Focused: clear interests and a workable direction, with a few open questions.
-- 76-90 → Highly ready: coherent, decisive, self-aware and well-aligned across profile and answers.
-Derive the EXACT number from how decisive, consistent, self-aware and specific THIS student's answers were, and how well they align with their subjects/skills/goals. Use the full range and avoid round anchors (68, 70, 75, 80); the odds of two different students getting the same number should be low. In "summary" or the first dimension, make the reasoning behind the score implicit and evidence-based.
+/** A compact, privacy-light summary of the student for the plan engine. */
+export function planStudentSummary(profile: UserProfile) {
+  const p = profile as Record<string, unknown>;
+  const str = (k: string) => (typeof p[k] === "string" ? (p[k] as string).trim().slice(0, 120) : "");
+  const list = (k: string) =>
+    Array.isArray(p[k]) ? (p[k] as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 8).map((x) => x.slice(0, 80)) : [];
+  const personalize = (p.privacyPrefs as { personalize?: boolean } | undefined)?.personalize !== false;
+  const skills: Record<string, string> = {};
+  if (p.skills && typeof p.skills === "object" && !Array.isArray(p.skills)) {
+    for (const [k, v] of Object.entries(p.skills as Record<string, unknown>).slice(0, 20)) {
+      if (typeof v === "string" || typeof v === "number") skills[k.slice(0, 60)] = String(v).slice(0, 20);
+    }
+  }
+  return {
+    country: str("country") || "Lebanon",
+    city: personalize ? str("city") : "",
+    educationLevel: str("educationLevel"),
+    schoolSystem: str("schoolSystem"),
+    currentTrack: str("currentMajor"),
+    gradeAverage: str("gpa"),
+    favoriteSubjects: list("favoriteSubjects"),
+    weakSubjects: list("weakSubjects"),
+    skillsSelfRating: skills,
+    interests: list("interests"),
+    preferredStudyCountry: str("futureCountry"),
+    preferredLanguage: str("preferredLanguage"),
+  };
+}
+export type PlanStudentSummary = ReturnType<typeof planStudentSummary>;
 
-Write ALL human-readable text in ${langName(lang)}.`,
-    },
-    {
-      role: "user",
-      content: `Student profile (JSON):
-
-${JSON.stringify(profile, null, 2)}${contextBlock}
-
-The student's answers to their tailored assessment (JSON):
-
-${JSON.stringify(answers, null, 2)}
-
-Produce a deep, personal Career Assessment Report for THIS student. Base every part on their actual profile, your earlier conclusions and how they answered.
-
-Respond with ONLY a valid JSON object (no markdown) of this exact shape:
+const PLAN_SCHEMA = (today: string) => `Respond with ONLY a valid JSON object (no markdown, no commentary) of this exact shape:
 {
-  "archetype": { "title": string (a vivid 1-3 word career archetype that captures this student, e.g. "The Systems Builder"), "tagline": string (one punchy sentence describing what drives them) },
-  "readinessScore": number (0-100, computed via the READINESS SCORE RUBRIC above from THIS student's actual answers — differentiate, use the full range, never default to a round or mid value like 68/70/75),
-  "summary": string (2-3 sentences of sharp, personal insight synthesizing their profile + answers),
-  "dimensions": [ { "name": string (the trait, e.g. "Intrinsic motivation", "Risk appetite", "People orientation"), "score": number (0-100, realistic and differentiated), "insight": string (1 sentence explaining this score using their real answers) } ] (5-6 dimensions, drawn from what the assessment probed),
-  "strengths": string[] (3-4 specific strengths, each tied to real evidence from their answers/profile),
-  "blindSpots": string[] (2-3 honest blind spots or risks to watch, phrased constructively — each must be logically relevant to THIS student's recommended directions per principle 5; never link unrelated subjects to a field),
-  "workValues": string[] (3-4 short tags for what this student values in work, e.g. "Autonomy", "Impact"),
-  "directions": [ { "title": string (a concrete field or career direction that fits, realistic for their country), "why": string (1-2 sentences citing their answers/profile for why it fits) } ] (exactly 3, best-fit first),
-  "nextSteps": string[] (3-4 concrete, specific actions this student should take next, tailored to them)
+  "targets": [
+    {
+      "majorId": string (EXACTLY the majorId given for this target),
+      "university": string (the university you assessed: the one given, or — when it was left empty — the single best realistic choice, copied EXACTLY from that target's candidateUniversities),
+      "breakdown": {
+        "academic": number (0-100),
+        "skills": number (0-100),
+        "requirements": number (0-100)
+      },
+      "summary": string (2 sentences: where the student stands for this target today and the one thing that matters most),
+      "strengths": string[] (1-3 concrete advantages the student already has for THIS target, citing their data),
+      "gaps": string[] (1-4 specific gaps that keep the score down — each logically required by this target),
+      "requirements": [ { "text": string (one admission requirement, e.g. "Lebanese Baccalaureate – Life Sciences or General Sciences track", "Minimum average 14/20", "English entrance exam or TOEFL iBT 80"), "status": "met" | "missing" | "unknown", "sourceUrl": string (official page where you read it, or "") } ] (3-6 items),
+      "sourceUrls": string[] (official pages you used for this target, 0-4)
+    }
+  ],
+  "tasks": [
+    {
+      "targetMajorId": string (the majorId this task serves, or "" if it helps every target),
+      "title": string (an imperative action, max ~12 words, e.g. "Register for the SAT (October session)"),
+      "detail": string (1-2 sentences: exactly what to do and why it raises readiness),
+      "area": "academic" | "skills" | "requirements" | "application" | "financial",
+      "priority": "high" | "medium" | "low",
+      "due": string ("YYYY-MM-DD" on or after ${today}, or ""),
+      "dueStatus": "confirmed" | "estimated" | "none",
+      "impact": number (1-15: readiness points this task adds when done),
+      "sourceUrl": string (official page backing the task or its date, or "")
+    }
+  ]
+}`;
+
+function planRules(today: string, lang: Lang, live: boolean) {
+  return `You are TawjihIQ's admissions-readiness counselor for school students in Lebanon and the Arab region. Today's date is ${today}.
+
+GOAL: For each target the student chose (a major, optionally at a specific university), find the REAL admission requirements, measure honestly how ready the student is today, and turn every gap into a concrete, dated task. The student and their school will act on this plan, so it must be accurate and practical.
+
+HOW TO SCORE each target (integers 0-100, honest and differentiated — never default to round mid values):
+- "academic": how well the student's grade average, school track/stream and subject strengths meet THIS program's admission level and core subjects. A weak subject only lowers the score if the program genuinely needs it (weak Maths hurts Engineering, not Law).
+- "skills": how far the student's self-rated skills already match the key skills the major needs.
+- "requirements": progress on the admission steps themselves — entrance exams or language tests taken, documents ready, application timing. A school student who has not started yet usually sits low here; that is expected and is what the tasks fix.
+The server combines them as 50% academic + 30% skills + 20% requirements, so score each part on its own merits.
+
+REQUIREMENTS: list what the program really asks (track/stream, minimum average, entrance exams, language tests, documents, portfolio/interview if any). Mark "met" or "missing" ONLY when the student summary proves it; otherwise "unknown".
+
+TASKS (6-12 in total, most important first):
+- Each task closes a named gap or completes an admission step: register for a specific exam, raise a specific subject, prepare a specific document, apply before a deadline, build a specific skill, apply for financial aid.
+- Be specific (real exam names, real university processes). No vague advice ("study hard", "explore careers").
+- Never repeat a task the student already completed (listed in the input).
+- Use "targetMajorId": "" only for tasks that genuinely help every target (e.g. an English test all targets require).
+- "impact": the readiness points the task adds, proportional to how much it closes the gap.
+
+DATES (non-negotiable):
+${live
+    ? `- Use the web search tool and read the universities' OFFICIAL pages (their own domain) for the current/next intake.
+- "confirmed" ONLY when the exact upcoming date is published on an official page you read in this search — put that page in "sourceUrl".
+- "estimated" when you infer the date from previous cycles; "none" with "due": "" when there is no meaningful date.`
+    : `- You cannot browse the web right now: NEVER use "confirmed". Use "estimated" only for well-known recurring timing (e.g. official national exams), otherwise "none" with "due": "".`}
+- Never invent requirements, scores, deadlines, exams or URLs. Links must be official university/government/exam-provider pages — never social media, news or aggregator sites.
+
+Keep machine fields (majorId, targetMajorId, area, priority, dueStatus, status, due) exactly as specified, in English. Keep real university and exam names in their official form. Write all other human-readable text in ${langName(lang)}.
+
+${PLAN_SCHEMA(today)}`;
 }
 
-All human-readable text must be in ${langName(lang)}.`,
-    },
+function planInput(summary: PlanStudentSummary, targets: PlanTargetInput[], completed: string[]) {
+  return `Student summary (JSON):
+${JSON.stringify(summary, null, 2)}
+
+Targets chosen by the student, in priority order (JSON):
+${JSON.stringify(targets, null, 2)}
+
+Tasks the student has already completed (do not repeat them):
+${JSON.stringify(completed.slice(0, 30), null, 2)}`;
+}
+
+/** Prompt pair for the live (web search) plan engine. */
+export function planSearchPrompt(
+  summary: PlanStudentSummary,
+  targets: PlanTargetInput[],
+  completed: string[],
+  lang: Lang,
+  today: string
+): { instructions: string; input: string } {
+  return {
+    instructions: planRules(today, lang, true),
+    input: `${planInput(summary, targets, completed)}\n\nSearch now and return the JSON.`,
+  };
+}
+
+/** Fallback messages when live search is unavailable (no confirmed dates). */
+export function planMessages(
+  summary: PlanStudentSummary,
+  targets: PlanTargetInput[],
+  completed: string[],
+  lang: Lang,
+  today: string
+): ChatMessage[] {
+  return [
+    { role: "system", content: planRules(today, lang, false) },
+    { role: "user", content: `${planInput(summary, targets, completed)}\n\nReturn the JSON.` },
   ];
 }

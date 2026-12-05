@@ -8,6 +8,7 @@ import { db } from "../db";
 import { listSchoolInvitations, replaceInvitation, syncSchoolInvitations } from "../lib/invitations";
 import { addSupportMessage, listSupportMessages, markSupportRead } from "../lib/support";
 import { authUser, parseProfile } from "./auth";
+import { planSnapshot } from "../lib/plan";
 
 export const ownerRouter = Router();
 
@@ -43,13 +44,15 @@ function recommendationMajors(profile: Record<string, unknown>): { name?: string
   const byLang = profile.recommendationsByLang;
   if (!byLang || typeof byLang !== "object") return [];
   const map = byLang as Record<string, { majors?: { name?: string }[] }>;
-  const recommendations = map.en ?? map.ar;
+  const base = profile.recommendationsBaseLang;
+  const recommendations = (typeof base === "string" ? map[base] : undefined) ?? map.en ?? map.ar ?? map.fr;
   return Array.isArray(recommendations?.majors) ? recommendations.majors : [];
 }
 
 function publicStudent(row: OwnerStudentRow) {
   const profile = parseProfile(row.profile);
   const majors = recommendationMajors(profile);
+  const plan = planSnapshot(profile);
   const text = (key: string) => typeof profile[key] === "string" ? String(profile[key]) : "";
   return {
     id: row.id,
@@ -62,7 +65,8 @@ function publicStudent(row: OwnerStudentRow) {
     educationLevel: text("educationLevel"),
     currentMajor: text("currentMajor"),
     completion: profileCompletion(profile),
-    hasAssessment: !!profile.assessment,
+    hasPlan: plan.hasPlan,
+    readiness: plan.primary?.readiness ?? null,
     hasRecommendations: majors.length > 0,
     topMajor: typeof majors[0]?.name === "string" ? majors[0].name : null,
     createdAt: row.created_at,

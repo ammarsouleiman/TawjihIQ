@@ -6,6 +6,7 @@ import { Request, Response, Router } from "express";
 import jwt from "jsonwebtoken";
 import { db } from "../db";
 import { releaseExpiredReservations, syncSchoolInvitations } from "../lib/invitations";
+import { stripPlanKeys } from "../lib/plan";
 
 export const authRouter = Router();
 
@@ -301,6 +302,8 @@ authRouter.post("/signup", async (req, res) => {
   if (!profileIsComplete(profile)) {
     return res.status(400).json({ error: "Complete all required profile fields before creating an account." });
   }
+  // Plan data is only ever produced by the plan engine, never by the client.
+  stripPlanKeys(profile as Record<string, unknown>);
 
   // A school code is optional: when given it must match a real school and links
   // the student to it; when omitted the student is an individual (no school).
@@ -591,6 +594,8 @@ authRouter.patch("/profile", (req, res) => {
     if (nameError) return res.status(400).json({ error: nameError });
     (patch as ProfileData).fullName = normalizeName((patch as ProfileData).fullName);
   }
+  // Plan content, readiness and progress are server-owned (see routes/plan.ts).
+  stripPlanKeys(patch as Record<string, unknown>);
   const nextProfile = { ...parseProfile(row.profile), ...(patch as ProfileData) };
   db.prepare("UPDATE users SET profile = ? WHERE id = ?").run(
     JSON.stringify(nextProfile),

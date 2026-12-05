@@ -1,9 +1,10 @@
 import bcrypt from "bcryptjs";
-import { listAudit, logAction } from "../lib/audit";
+import { logAction } from "../lib/audit";
 import { randomInt } from "crypto";
 import { Request, Router } from "express";
 import { db } from "../db";
 import { listSchoolInvitations, replaceInvitation, syncSchoolInvitations } from "../lib/invitations";
+import { basePlanOf, baselineOf, customOf, planByLangOf, planSnapshot, progressOf, readinessLevel } from "../lib/plan";
 import { decryptSecret, encryptSecret } from "../lib/secret-box";
 import { addSupportMessage, listSupportMessages, markSupportRead, supportUnread } from "../lib/support";
 import { authUser, parseProfile } from "./auth";
@@ -38,12 +39,20 @@ function completion(profile: Record<string, unknown>): number {
   return Math.round((filled / COMPLETION_FIELDS.length) * 100);
 }
 
-// The student's recommended majors in their canonical language (en preferred).
+// The value of a per-language map in its canonical language: the language it
+// was generated in (`<prefix>BaseLang`), else English, Arabic, then French.
+function canonicalOf<T>(profile: Record<string, unknown>, mapKey: string): T | null {
+  const byLang = profile[mapKey];
+  if (!byLang || typeof byLang !== "object" || Array.isArray(byLang)) return null;
+  const map = byLang as Record<string, T>;
+  const base = profile[mapKey.replace(/ByLang$/, "BaseLang")];
+  if (typeof base === "string" && map[base]) return map[base];
+  return map.en ?? map.ar ?? map.fr ?? null;
+}
+
+// The student's recommended majors in their canonical language.
 function recMajors(profile: Record<string, unknown>): RecMajor[] {
-  const byLang = profile.recommendationsByLang;
-  if (!byLang || typeof byLang !== "object") return [];
-  const map = byLang as Record<string, { majors?: RecMajor[] }>;
-  const canonical = map.en ?? map.ar;
+  const canonical = canonicalOf<{ majors?: RecMajor[] }>(profile, "recommendationsByLang");
   return Array.isArray(canonical?.majors) ? canonical!.majors : [];
 }
 
@@ -53,14 +62,8 @@ function students(schoolId: string): StudentRow[] {
     .all(schoolId) as StudentRow[];
 }
 
-function canonicalValue<T>(profile: Record<string, unknown>, mapKey: string, legacyKey?: string): T | null {
-  const byLang = profile[mapKey];
-  if (byLang && typeof byLang === "object" && !Array.isArray(byLang)) {
-    const map = byLang as Record<string, T>;
-    if (map.en) return map.en;
-    if (map.ar) return map.ar;
-  }
-  return legacyKey && profile[legacyKey] ? profile[legacyKey] as T : null;
+function canonicalValue<T>(profile: Record<string, unknown>, mapKey: string): T | null {
+  return canonicalOf<T>(profile, mapKey);
 }
 
 function arrayValue(profile: Record<string, unknown>, key: string): unknown[] {
@@ -83,12 +86,9 @@ adminRouter.post("/invitations/:id/replace", (req, res) => {
 });
 
 type RecData = { majors?: RecMajor[]; gaps?: string[] };
-// The student's canonical recommendations object (en preferred).
+// The student's canonical recommendations object.
 function recData(profile: Record<string, unknown>): RecData | null {
-  const byLang = profile.recommendationsByLang;
-  if (!byLang || typeof byLang !== "object") return null;
-  const map = byLang as Record<string, RecData>;
-  return map.en ?? map.ar ?? null;
+  return canonicalOf<RecData>(profile, "recommendationsByLang");
 }
 
 // GET /api/admin/overview  (Authorization: Bearer <admin token>)
@@ -101,16 +101,36 @@ adminRouter.get("/overview", (req, res) => {
   const school = db
     .prepare("SELECT name, code, plan, seats FROM schools WHERE id = ?")
     .get(admin.schoolId) as { name: string; code: string | null; plan: string; seats: number } | undefined;
-  let assessmentsCompleted = 0;
+  let plansCreated = 0;
   let recommendationsGenerated = 0;
   let completionSum = 0;
+  let readinessSum = 0;
+  let gainSum = 0;
+  let gainCount = 0;
+  let tasksTotal = 0;
+  let tasksDone = 0;
+  let studentsBehind = 0;
+  const bands = { ready: 0, close: 0, building: 0, early: 0 };
+  const today = new Date().toISOString().slice(0, 10);
   const majorTally = new Map<string, number>();
   const categoryTally = new Map<string, number>();
   const gapTally = new Map<string, number>();
 
   for (const row of rows) {
     const profile = parseProfile(row.profile);
-    if (profile.assessment) assessmentsCompleted++;
+    const plan = planSnapshot(profile, today);
+    if (plan.hasPlan && plan.primary) {
+      plansCreated++;
+      readinessSum += plan.primary.readiness;
+      bands[plan.primary.level]++;
+      if (plan.primary.baseline !== null) {
+        gainSum += plan.primary.readiness - plan.primary.baseline;
+        gainCount++;
+      }
+      tasksTotal += plan.tasksTotal;
+      tasksDone += plan.tasksDone;
+      if (plan.overdue > 0) studentsBehind++;
+    }
     const rec = recData(profile);
     const majors = rec?.majors ?? [];
     if (majors.length > 0) {
@@ -138,15 +158,15 @@ adminRouter.get("/overview", (req, res) => {
   return res.json({
     school: school ?? null,
     totalStudents: rows.length,
-    assessmentsCompleted,
     recommendationsGenerated,
     avgCompletion: rows.length ? Math.round(completionSum / rows.length) : 0,
-    // Engagement funnel across the cohort.
-    engagement: {
-      notStarted: rows.length - assessmentsCompleted,
-      assessed: Math.max(0, assessmentsCompleted - recommendationsGenerated),
-      recommended: recommendationsGenerated,
-    },
+    // Readiness & plans: the outcome the school follows over the year.
+    plansCreated,
+    avgReadiness: plansCreated ? Math.round(readinessSum / plansCreated) : null,
+    avgGain: gainCount ? Math.round(gainSum / gainCount) : null,
+    taskCompletion: tasksTotal ? Math.round((tasksDone / tasksTotal) * 100) : null,
+    studentsBehind,
+    readinessBands: bands,
     topMajors: rank(majorTally, 6),
     topCategories: rank(categoryTally, 6),
     topGaps: rank(gapTally, 6),
@@ -162,6 +182,7 @@ adminRouter.get("/students", (req, res) => {
   const list = students(admin.schoolId!).map((row) => {
     const profile = parseProfile(row.profile);
     const majors = recMajors(profile);
+    const plan = planSnapshot(profile);
     const name =
       typeof profile.fullName === "string" && profile.fullName.trim()
         ? (profile.fullName as string)
@@ -170,7 +191,13 @@ adminRouter.get("/students", (req, res) => {
       id: row.id,
       name,
       email: row.email,
-      hasAssessment: !!profile.assessment,
+      hasPlan: plan.hasPlan,
+      readiness: plan.primary?.readiness ?? null,
+      readinessLevel: plan.primary ? readinessLevel(plan.primary.readiness) : null,
+      goal: plan.primary ? plan.primary.major : null,
+      tasksDone: plan.tasksDone,
+      tasksTotal: plan.tasksTotal,
+      overdue: plan.overdue,
       hasRecommendations: majors.length > 0,
       completion: completion(profile),
       topMajor: typeof majors[0]?.name === "string" ? majors[0]!.name : null,
@@ -193,7 +220,7 @@ adminRouter.get("/students/:id", (req, res) => {
 
   const profile = parseProfile(row.profile);
   const recommendations = canonicalValue<Record<string, unknown>>(profile, "recommendationsByLang");
-  const assessmentReport = canonicalValue<Record<string, unknown>>(profile, "assessmentReportByLang", "assessmentReport");
+  const base = basePlanOf(profile);
   const market = canonicalValue<Record<string, unknown>>(profile, "marketByLang");
   const scholarships = arrayValue(profile, "scholarshipsAI");
   const savedMajors = arrayValue(profile, "savedMajors");
@@ -224,8 +251,7 @@ adminRouter.get("/students/:id", (req, res) => {
       },
       status: {
         profileComplete: completion(profile) === 100,
-        assessmentComplete: !!profile.assessment || !!assessmentReport,
-        dnaReportReady: !!assessmentReport,
+        planReady: !!base,
         recommendationsReady: majors.length > 0,
         careerReportReady: majors.length > 0,
         roadmapReady: roadmap.length > 0,
@@ -234,7 +260,17 @@ adminRouter.get("/students/:id", (req, res) => {
         savedMajors: savedMajors.length,
         savedScholarships: savedScholarships.length,
       },
-      assessmentReport,
+      // The plan in every language it exists in; the dashboard shows the
+      // admin's language when available (machine fields are identical).
+      plan: base
+        ? {
+            byLang: Object.fromEntries(Object.entries(planByLangOf(profile)).filter(([, p]) => p!.id === base.plan.id)),
+            baseLang: base.lang,
+            progress: progressOf(profile),
+            custom: customOf(profile),
+            baseline: baselineOf(profile),
+          }
+        : null,
       recommendations,
       market,
       scholarships,
@@ -427,16 +463,4 @@ adminRouter.post("/support", (req, res) => {
   if ("error" in result) return res.status(400).json(result);
   logAction(admin.id, { action: "support.message", schoolId: admin.schoolId });
   return res.status(201).json(result);
-});
-
-// GET /api/admin/audit?before=&limit=
-// The actions history of this school (its admins and the TawjihIQ team).
-adminRouter.get("/audit", (req, res) => {
-  const admin = requireAdmin(req);
-  if (!admin) return res.status(403).json({ error: "Admin access required." });
-  return res.json(listAudit({
-    schoolId: admin.schoolId!,
-    before: typeof req.query.before === "string" && req.query.before ? req.query.before : undefined,
-    limit: Number(req.query.limit) || 50,
-  }));
 });

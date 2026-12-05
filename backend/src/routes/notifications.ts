@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { randomUUID } from "crypto";
 import { db } from "../db";
+import { basePlanOf, customOf, planByLangOf, progressOf } from "../lib/plan";
 import { authUserId, parseProfile } from "./auth";
 
 export const notificationsRouter = Router();
@@ -16,20 +17,10 @@ type Localized = { en: string; ar: string; fr: string };
 type Built = { id: string; pref: keyof NotifPrefs; target: string; title: Localized; body: Localized; time: Localized };
 
 const eventCatalog = {
-  assessment_created: {
-    pref: "updates", target: "assessment",
-    title: { en: "Your assessment is ready", ar: "تقييمك أصبح جاهزًا", fr: "Votre évaluation est prête" },
-    body: { en: "Your personalized assessment questions were created. You can start whenever you're ready.", ar: "تم إنشاء أسئلة تقييمك المخصصة، ويمكنك البدء عندما تكون جاهزًا.", fr: "Vos questions d'évaluation personnalisées ont été créées. Vous pouvez commencer quand vous le souhaitez." },
-  },
-  assessment_completed: {
-    pref: "updates", target: "assessmentReport",
-    title: { en: "Assessment completed", ar: "اكتمل التقييم", fr: "Évaluation terminée" },
-    body: { en: "Great work — your answers were saved and your assessment results are being prepared.", ar: "عمل رائع — تم حفظ إجاباتك ويجري إعداد نتائج تقييمك.", fr: "Bravo — vos réponses ont été enregistrées et vos résultats sont en cours de préparation." },
-  },
-  assessment_report_ready: {
-    pref: "updates", target: "assessmentReport",
-    title: { en: "Your assessment results are ready", ar: "نتائج تقييمك جاهزة", fr: "Les résultats de votre évaluation sont prêts" },
-    body: { en: "Your personalized strengths, traits, and career directions are ready to review.", ar: "نقاط قوتك وسماتك واتجاهاتك المهنية المخصصة أصبحت جاهزة للمراجعة.", fr: "Vos points forts, vos traits et vos orientations professionnelles personnalisés sont prêts à être consultés." },
+  plan_ready: {
+    pref: "updates", target: "plan",
+    title: { en: "Your plan is ready", ar: "خطتك جاهزة", fr: "Votre plan est prêt" },
+    body: { en: "Your readiness for each goal and your dated tasks are ready to follow.", ar: "جاهزيتك لكل هدف ومهامك مع مواعيدها جاهزة للمتابعة.", fr: "Votre niveau de préparation pour chaque objectif et vos tâches datées sont prêts." },
   },
   recommendations_ready: {
     pref: "updates", target: "results",
@@ -65,6 +56,17 @@ const eventCatalog = {
 
 type NotificationEvent = keyof typeof eventCatalog;
 
+/** Record a trusted event from the server itself (never from client input). */
+export function recordEvent(userId: string, event: NotificationEvent, details?: Record<string, unknown>) {
+  try {
+    const raw = details ? JSON.stringify(details) : null;
+    db.prepare("INSERT INTO user_notifications (id, user_id, event_type, details) VALUES (?, ?, ?, ?)")
+      .run(randomUUID(), userId, event, raw && raw.length <= 2000 ? raw : null);
+  } catch (err) {
+    console.error("[notifications] could not record event:", err);
+  }
+}
+
 function relativeTime(value: string, lang: "en" | "ar" | "fr"): string {
   const parsed = new Date(`${value.replace(" ", "T")}Z`).getTime();
   const minutes = Math.max(0, Math.floor((Date.now() - parsed) / 60000));
@@ -83,7 +85,7 @@ notificationsRouter.post("/event", (req, res) => {
   const userId = authUserId(req);
   if (!userId) return res.status(401).json({ error: "Not authenticated." });
   const event = req.body?.event as NotificationEvent;
-  if (!event || !(event in eventCatalog)) {
+  if (!event || !(event in eventCatalog) || event === "plan_ready") {
     return res.status(400).json({ error: "Unknown notification event." });
   }
   const rawDetails = req.body?.details && typeof req.body.details === "object"
@@ -141,13 +143,9 @@ notificationsRouter.get("/", (req, res) => {
   // master switch: when off, the user receives nothing.
   const enabled = (k: keyof NotifPrefs) => prefs.push !== false && prefs[k] !== false;
 
-  const hasAssessment = !!profile.assessment;
   const recMap = profile.recommendationsByLang;
   const hasRecs = !!recMap && typeof recMap === "object" && Object.keys(recMap as object).length > 0;
-  const reportByLang = profile.assessmentReportByLang;
-  const hasReport =
-    !!profile.assessmentReport ||
-    (!!reportByLang && typeof reportByLang === "object" && Object.keys(reportByLang as object).length > 0);
+  const basePlan = basePlanOf(profile);
   const marketMap = profile.marketByLang;
   const hasMarket = !!marketMap && typeof marketMap === "object" && Object.keys(marketMap as object).length > 0;
   const savedMajors = Array.isArray(profile.savedMajors) ? profile.savedMajors : [];
@@ -202,34 +200,50 @@ notificationsRouter.get("/", (req, res) => {
     });
   }
 
-  if (!hasAssessment && !recordedEventTypes.has("assessment_created")) {
+  if (hasRecs && !basePlan) {
     built.push({
-      id: "take-assessment",
+      id: "build-plan",
       pref: "reminders",
-      target: "assessment",
-      title: { en: "Discover your best-fit major", ar: "اكتشف تخصصك الأنسب", fr: "Découvrez la spécialisation qui vous correspond" },
+      target: "plan",
+      title: { en: "Build your plan", ar: "ابنِ خطتك", fr: "Créez votre plan" },
       body: {
-        en: "Take the quick assessment to unlock personalized recommendations.",
-        ar: "أجرِ التقييم السريع للحصول على توصيات مخصّصة.",
-        fr: "Passez l'évaluation rapide pour obtenir des recommandations personnalisées.",
+        en: "Choose the majors you're aiming for to see how ready you are and what to do next.",
+        ar: "اختر التخصصات التي تستهدفها لتعرف مدى جاهزيتك وما عليك فعله بعد ذلك.",
+        fr: "Choisissez les spécialisations visées pour voir votre niveau de préparation et la suite à donner.",
       },
       time: { en: "Reminder", ar: "تذكير", fr: "Rappel" },
     });
   }
 
-  if (hasReport && !recordedEventTypes.has("assessment_report_ready")) {
-    built.push({
-      id: "assessment-report",
-      pref: "updates",
-      target: "assessmentReport",
-      title: { en: "Your personality report is ready", ar: "تقرير شخصيتك جاهز", fr: "Votre rapport de personnalité est prêt" },
-      body: {
-        en: "See the strengths and traits we identified from your assessment.",
-        ar: "اطّلع على نقاط القوة والسمات التي حدّدناها من تقييمك.",
-        fr: "Découvrez les points forts et les traits que nous avons identifiés grâce à votre évaluation.",
-      },
-      time: { en: "New", ar: "جديد", fr: "Nouveau" },
-    });
+  // Plan deadlines: due within a week, or already overdue. The id embeds the
+  // date, so a task whose date changes surfaces again.
+  if (basePlan) {
+    const progress = progressOf(profile);
+    const localized = planByLangOf(profile)[lang];
+    const today = new Date().toISOString().slice(0, 10);
+    const weekAhead = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const titleOf = (id: string, fallback: string) =>
+      (localized?.id === basePlan.plan.id ? localized.tasks.find((x) => x.id === id)?.title : undefined) ?? fallback;
+    const due = [
+      ...basePlan.plan.tasks.map((x) => ({ id: x.id, title: titleOf(x.id, x.title), due: x.due })),
+      ...customOf(profile).map((c) => ({ id: c.id, title: c.title, due: c.due })),
+    ]
+      .filter((x) => x.due && !progress[x.id] && x.due <= weekAhead)
+      .sort((a, b) => a.due.localeCompare(b.due))
+      .slice(0, 5);
+    for (const x of due) {
+      const overdue = x.due < today;
+      built.push({
+        id: `plan-${overdue ? "overdue" : "due"}-${x.id}-${x.due}`,
+        pref: "reminders",
+        target: "plan",
+        title: overdue
+          ? { en: "Task overdue", ar: "مهمة متأخرة", fr: "Tâche en retard" }
+          : { en: "Deadline coming up", ar: "موعد يقترب", fr: "Échéance proche" },
+        body: { en: `${x.title} — ${x.due}`, ar: `${x.title} — ${x.due}`, fr: `${x.title} — ${x.due}` },
+        time: { en: "Reminder", ar: "تذكير", fr: "Rappel" },
+      });
+    }
   }
 
   if (hasRecs && !recordedEventTypes.has("recommendations_ready")) {

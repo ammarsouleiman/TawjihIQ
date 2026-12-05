@@ -2,8 +2,6 @@ import { Router } from "express";
 import { chat, chatJSON, ChatMessage } from "../lib/openai";
 import { findScholarships } from "../lib/scholarships";
 import {
-    assessmentQuestionsMessages,
-    assessmentReportMessages,
     chatSuggestionsMessages,
     chatSystemMessage,
     compareMessages,
@@ -106,42 +104,6 @@ aiRouter.post("/compare", async (req, res) => {
   } catch (err) {
     console.error("AI compare error:", err);
     res.status(502).json({ error: "Failed to generate comparison." });
-  }
-});
-
-// POST /api/ai/assessment/questions
-// body: { profile: {...}, lang?: "en" | "ar" | "fr", context?: {...} }
-aiRouter.post("/assessment/questions", async (req, res) => {
-  const profile = (req.body?.profile ?? {}) as UserProfile;
-  const lang = getLang(req.body?.lang);
-  const context = req.body?.context;
-  try {
-    const result = await chatJSON(assessmentQuestionsMessages(profile, lang, context), 0.95);
-    res.json(result);
-  } catch (err) {
-    console.error("AI assessment questions error:", err);
-    res.status(502).json({ error: "Failed to generate the assessment." });
-  }
-});
-
-// POST /api/ai/assessment/report
-// body: { profile: {...}, answers: {question, answer, dimension?}[], lang?: "en" | "ar" | "fr", context?: {...} }
-aiRouter.post("/assessment/report", async (req, res) => {
-  const profile = (req.body?.profile ?? {}) as UserProfile;
-  const lang = getLang(req.body?.lang);
-  const context = req.body?.context;
-  const answers = Array.isArray(req.body?.answers)
-    ? (req.body.answers as { question: string; answer: string; dimension?: string }[])
-    : [];
-  if (answers.length === 0) {
-    return res.status(400).json({ error: "Provide assessment answers." });
-  }
-  try {
-    const result = await chatJSON(assessmentReportMessages(profile, answers, lang, context), 0.4);
-    res.json(result);
-  } catch (err) {
-    console.error("AI assessment report error:", err);
-    res.status(502).json({ error: "Failed to generate the report." });
   }
 });
 
