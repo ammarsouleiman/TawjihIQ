@@ -45,7 +45,8 @@ export type AuditAction =
   | "password.dismiss"
   | "support.message"
   | "backup.create"
-  | "backup.download";
+  | "backup.download"
+  | "backup.restore";
 
 export type AuditEntryInput = {
   action: AuditAction;

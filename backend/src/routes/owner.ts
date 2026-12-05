@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { backupPath, createBackup, listBackups } from "../lib/backup";
+import { backupPath, createBackup, listBackups, restoreBackup } from "../lib/backup";
 import { listAudit, logAction } from "../lib/audit";
 import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
@@ -487,4 +487,26 @@ ownerRouter.get("/backups/:name", (req, res) => {
   logAction(owner.id, { action: "backup.download", targetLabel: req.params.name });
   res.set("Cache-Control", "no-store");
   return res.download(file, req.params.name);
+});
+
+// POST /api/owner/backups/:name/restore  { confirm: "RESTORE" }
+// Replaces all data with that snapshot (the activity log is kept). A backup of
+// the current data is taken first, so the restore itself can be undone.
+ownerRouter.post("/backups/:name/restore", async (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  if (req.body?.confirm !== "RESTORE") return res.status(400).json({ error: "Restore must be confirmed." });
+  if (!backupPath(req.params.name)) return res.status(404).json({ error: "Backup not found." });
+  try {
+    const result = await restoreBackup(req.params.name);
+    logAction(owner.id, {
+      action: "backup.restore",
+      targetLabel: result.restoredFrom,
+      details: { safetyBackup: result.safetyBackup, tables: result.tables, rows: result.rows },
+    });
+    return res.json(result);
+  } catch (err) {
+    console.error("Restore error:", err);
+    return res.status(500).json({ error: err instanceof Error ? err.message : "Could not restore the backup." });
+  }
 });
