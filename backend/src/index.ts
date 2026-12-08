@@ -48,4 +48,7 @@ startBackupSchedule();
 
 app.listen(PORT, () => {
   console.log(`TawjihIQ backend running on port ${PORT}`);
+  // AI settings live only in the environment: say clearly at startup what is missing.
+  const missing = ["OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_SEARCH_MODEL"].filter((k) => !process.env[k]?.trim());
+  if (missing.length) console.warn(`WARNING: missing ${missing.join(", ")} — AI features that need them will fail until set.`);
 });

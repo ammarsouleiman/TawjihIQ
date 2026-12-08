@@ -13,8 +13,6 @@ type ChatOptions = {
   json?: boolean;
 };
 
-const OPENAI_DEFAULT_MODEL = "gpt-4o-mini";
-
 type OpenAIProvider = {
   apiKey: string;
   model: string;
@@ -26,7 +24,11 @@ function getOpenAIProvider(): OpenAIProvider {
     throw new Error("OPENAI_API_KEY is required in backend/.env.");
   }
 
-  const model = process.env.OPENAI_MODEL?.trim() || OPENAI_DEFAULT_MODEL;
+  // The model is configured only through backend/.env, never in code.
+  const model = process.env.OPENAI_MODEL?.trim();
+  if (!model) {
+    throw new Error("OPENAI_MODEL is required in backend/.env.");
+  }
   return { apiKey, model };
 }
 

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { db } from "../db";
 import { chat, chatJSON, ChatMessage } from "../lib/openai";
 import { findScholarships } from "../lib/scholarships";
 import {
@@ -12,8 +13,54 @@ import {
     translateMessages,
     UserProfile,
 } from "../lib/prompts";
+import { authUser } from "./auth";
 
 export const aiRouter = Router();
+
+// Every AI call costs OpenAI credit, so only a signed-in student whose account
+// still exists may use these routes, within a daily allowance per account.
+// Limits are generous for real use and stop a script from draining the key.
+const AI_REQUESTS_PER_DAY = 300;
+const ROUTE_LIMITS_PER_DAY: Record<string, number> = {
+  scholarships: 10, // live web search: the most expensive call
+  recommendations: 15,
+  market: 15,
+};
+const usage = new Map<string, { day: string; total: number; byRoute: Record<string, number> }>();
+
+aiRouter.use((req, res, next) => {
+  const user = authUser(req);
+  if (!user) return res.status(401).json({ error: "Please sign in to use this feature." });
+  if (user.role !== "student") return res.status(403).json({ error: "This feature is available to student accounts." });
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ?").get(user.id)) {
+    return res.status(401).json({ error: "Invalid or expired session." });
+  }
+
+  const day = new Date().toISOString().slice(0, 10);
+  const route = req.path.replace(/^\/+|\/+$/g, "");
+  let entry = usage.get(user.id);
+  if (!entry || entry.day !== day) {
+    entry = { day, total: 0, byRoute: {} };
+    usage.set(user.id, entry);
+  }
+  const routeLimit = ROUTE_LIMITS_PER_DAY[route];
+  const routeCount = entry.byRoute[route] ?? 0;
+  if (entry.total >= AI_REQUESTS_PER_DAY || (routeLimit !== undefined && routeCount >= routeLimit)) {
+    return res.status(429).json({ error: "You've reached today's limit for this feature. Please try again tomorrow." });
+  }
+  entry.total += 1;
+  entry.byRoute[route] = routeCount + 1;
+  next();
+});
+
+// Drop yesterday's counters so the map never grows without bound.
+setInterval(() => {
+  const day = new Date().toISOString().slice(0, 10);
+  for (const [id, entry] of usage) if (entry.day !== day) usage.delete(id);
+}, 60 * 60 * 1000).unref();
+
+const MAX_CHAT_TURNS = 40;
+const MAX_CHAT_CHARS = 8000;
 
 function getLang(value: unknown): Lang {
   return value === "ar" || value === "fr" ? value : "en";
@@ -154,9 +201,11 @@ aiRouter.post("/chat", async (req, res) => {
 
   const messages: ChatMessage[] = [
     chatSystemMessage(profile, lang),
+    // The most recent turns only, each capped: keeps one request's cost bounded.
     ...history
       .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-      .map((m) => ({ role: m.role, content: m.content })),
+      .slice(-MAX_CHAT_TURNS)
+      .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CHAT_CHARS) })),
   ];
 
   try {
