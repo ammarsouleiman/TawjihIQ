@@ -1,4 +1,5 @@
 // AI chat-completions client (OpenAI only).
+import { recordAiTokens } from "./ai-usage";
 
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 
@@ -65,7 +66,9 @@ async function callModel(
 
   const data = (await res.json()) as {
     choices?: { message?: { content?: string } }[];
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
+  recordAiTokens("chat", data.usage?.prompt_tokens ?? 0, data.usage?.completion_tokens ?? 0);
   const content = data.choices?.[0]?.message?.content;
   if (!content) {
     return { ok: false, status: 502, detail: "OpenAI returned an empty response." };
@@ -197,8 +200,17 @@ export async function searchJSON<T>(params: {
     if (!res.ok) {
       throw new Error(`openai web search failed (${res.status}) [${model}]: ${await res.text()}`);
     }
-    const data = (await res.json()) as { output?: ResponsesOutputItem[] };
+    const data = (await res.json()) as {
+      output?: ResponsesOutputItem[];
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
     const output = Array.isArray(data.output) ? data.output : [];
+    recordAiTokens(
+      "search",
+      data.usage?.input_tokens ?? 0,
+      data.usage?.output_tokens ?? 0,
+      output.filter((item) => item.type === "web_search_call").length,
+    );
     const texts: string[] = [];
     const sources = new Set<string>();
     for (const item of output) {

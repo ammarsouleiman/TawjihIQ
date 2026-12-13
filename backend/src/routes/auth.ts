@@ -12,7 +12,7 @@ export const authRouter = Router();
 
 const JWT_SECRET = process.env.JWT_SECRET || "tawjih-iq-dev-secret-change-me";
 const TOKEN_TTL = "24h";
-const DEFAULT_SUPPORT_EMAIL = "info@runner-code.com";
+const DEFAULT_SUPPORT_EMAIL = "info@tawjihiq.com";
 const DEFAULT_SUPPORT_PHONE = "+96179161153";
 
 type UserRow = {

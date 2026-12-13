@@ -1,6 +1,7 @@
 import cors from "cors";
 import dotenv from "dotenv";
 import express from "express";
+import { db } from "./db";
 import { startBackupSchedule } from "./lib/backup";
 import { router as apiRouter } from "./routes";
 
@@ -40,8 +41,15 @@ app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", apiRouter);
 
+// Used by Railway and the uptime monitor: also checks that the database answers.
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", service: "TawjihIQ API" });
+  try {
+    db.prepare("SELECT 1").get();
+    res.json({ status: "ok", service: "TawjihIQ API" });
+  } catch (err) {
+    console.error("[health] database check failed:", err);
+    res.status(503).json({ status: "error", service: "TawjihIQ API" });
+  }
 });
 
 startBackupSchedule();

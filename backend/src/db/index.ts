@@ -133,6 +133,26 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_support_messages_school
     ON support_messages(school_id, created_at);
+
+  -- AI use per student, day and feature: enforces the daily allowance and
+  -- shows the owner what each school uses. Rows outlive a removed student so
+  -- monthly totals stay true; school_id is the student's school at the time.
+  CREATE TABLE IF NOT EXISTS ai_usage (
+    user_id              TEXT NOT NULL,
+    school_id            TEXT,
+    day                  TEXT NOT NULL,
+    route                TEXT NOT NULL,
+    requests             INTEGER NOT NULL DEFAULT 0,
+    chat_input_tokens    INTEGER NOT NULL DEFAULT 0,
+    chat_output_tokens   INTEGER NOT NULL DEFAULT 0,
+    search_input_tokens  INTEGER NOT NULL DEFAULT 0,
+    search_output_tokens INTEGER NOT NULL DEFAULT 0,
+    web_searches         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day, route)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_school_day
+    ON ai_usage(school_id, day);
 `);
 
 // ---- Migrations: add columns to existing installs without dropping data -----

@@ -20,6 +20,7 @@ import {
   translatePlan,
 } from "../lib/plan";
 import { Lang, UserProfile } from "../lib/prompts";
+import { takeAiRequest, withAiUsage } from "../lib/ai-usage";
 import { authUser, parseProfile } from "./auth";
 import { recordEvent } from "./notifications";
 
@@ -28,9 +29,26 @@ import { recordEvent } from "./notifications";
 // what the engine measured and what the student actually completed.
 export const planRouter = Router();
 
-const GENERATIONS_PER_DAY = 8;
+// Plan builds are counted in the shared AI allowance (lib/ai-usage.ts):
+// at most 8 per day, stored in the database.
 const generating = new Set<string>();
-const generationLog = new Map<string, number[]>();
+
+function schoolIdOf(userId: string): string | null {
+  const row = db.prepare("SELECT school_id AS schoolId FROM users WHERE id = ?").get(userId) as { schoolId: string | null } | undefined;
+  return row?.schoolId ?? null;
+}
+
+const LIMIT_REACHED = "You've reached today's limit for this feature. Please try again tomorrow.";
+
+// Record the tokens of the AI calls these two routes make (lib/ai-usage.ts).
+// The request itself is counted inside each handler, after validation.
+const AI_ROUTES: Record<string, string> = { "/generate": "plan-generate", "/translate": "plan-translate" };
+planRouter.use((req, _res, next) => {
+  const route = req.method === "POST" ? AI_ROUTES[req.path] : undefined;
+  const user = route ? requireStudent(req) : null;
+  if (route && user) return withAiUsage(user.id, route, next);
+  next();
+});
 
 const getLang = (v: unknown): Lang => (v === "ar" || v === "fr" ? v : "en");
 const asLang = (v: unknown): Lang | null => (v === "en" || v === "ar" || v === "fr" ? v : null);
@@ -148,13 +166,10 @@ planRouter.post("/generate", async (req, res) => {
   if (typeof targets === "string") return res.status(400).json({ error: targets });
 
   if (generating.has(user.id)) return res.status(409).json({ error: "Your plan is already being prepared." });
-  const now = Date.now();
-  const recent = (generationLog.get(user.id) ?? []).filter((t) => now - t < 86_400_000);
-  if (recent.length >= GENERATIONS_PER_DAY) {
+  if (!takeAiRequest(user.id, schoolIdOf(user.id), "plan-generate")) {
     return res.status(429).json({ error: "You have updated your plan many times today. Please try again tomorrow." });
   }
   generating.add(user.id);
-  generationLog.set(user.id, [...recent, now]);
 
   try {
     // Completed tasks are kept (and never suggested again).
@@ -218,6 +233,7 @@ planRouter.post("/translate", async (req, res) => {
   const base = basePlanOf(profile);
   if (!base) return res.status(404).json({ error: "No plan yet." });
   if (base.lang === lang || planMatches(base.plan, planByLangOf(profile)[lang])) return res.json(stateOf(profile));
+  if (!takeAiRequest(user.id, schoolIdOf(user.id), "plan-translate")) return res.status(429).json({ error: LIMIT_REACHED });
   try {
     const translated = await translatePlan(base.plan, lang);
     const saved = updateProfile(user.id, (fresh) => {

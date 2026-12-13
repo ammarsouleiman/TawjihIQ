@@ -1,3 +1,4 @@
+import { monthlyAiUsage } from "../lib/ai-usage";
 import bcrypt from "bcryptjs";
 import { backupPath, createBackup, listBackups, restoreBackup } from "../lib/backup";
 import { listAudit, logAction } from "../lib/audit";
@@ -102,7 +103,11 @@ ownerRouter.get("/overview", (req, res) => {
   const totalAdmins = (db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").get() as { c: number }).c;
   const totalSeats = (db.prepare("SELECT COALESCE(SUM(seats), 0) AS s FROM schools").get() as { s: number }).s;
 
-  return res.json({ totalSchools, totalStudents, totalAdmins, totalSeats });
+  // AI use this month (lib/ai-usage.ts): the real cost behind each student.
+  const usage = monthlyAiUsage();
+  const ai = { month: usage.month, dailyLimit: usage.dailyLimit, pricesSet: usage.pricesSet, ...usage.total };
+
+  return res.json({ totalSchools, totalStudents, totalAdmins, totalSeats, ai });
 });
 
 // GET /api/owner/schools  — all schools with student & admin counts.
@@ -132,7 +137,12 @@ ownerRouter.get("/schools", (req, res) => {
     supportPhone: string | null;
   }[];
 
-  return res.json({ schools: rows });
+  const usage = monthlyAiUsage();
+  const schools = rows.map((row) => {
+    const ai = usage.bySchool.get(row.id) ?? usage.empty;
+    return { ...row, ai: { requests: ai.requests, students: ai.students, costUsd: ai.costUsd } };
+  });
+  return res.json({ schools });
 });
 
 // GET /api/owner/students?schoolId=... — searchable roster data for the owner.
