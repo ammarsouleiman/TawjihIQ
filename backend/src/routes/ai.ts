@@ -13,10 +13,20 @@ import {
     translateMessages,
     UserProfile,
 } from "../lib/prompts";
-import { takeAiRequest, withAiUsage } from "../lib/ai-usage";
+import { allowanceOf, LIMIT_MESSAGES, releaseAiRequest, takeAiRequest, today, withAiUsage } from "../lib/ai-usage";
 import { authUser } from "./auth";
 
 export const aiRouter = Router();
+
+// GET /api/ai/allowance — how many scholarship searches and plan builds the
+// student has left this month. Declared before the middleware below, so
+// reading it is not counted as an AI request.
+aiRouter.get("/allowance", (req, res) => {
+  const user = authUser(req);
+  if (!user) return res.status(401).json({ error: "Please sign in to use this feature." });
+  if (user.role !== "student") return res.status(403).json({ error: "This feature is available to student accounts." });
+  return res.json(allowanceOf(user.id));
+});
 
 // Every AI call costs OpenAI credit, so only a signed-in student whose account
 // still exists may use these routes, within a daily allowance per account
@@ -30,9 +40,13 @@ aiRouter.use((req, res, next) => {
   if (!row) return res.status(401).json({ error: "Invalid or expired session." });
 
   const route = req.path.replace(/^\/+|\/+$/g, "") || "other";
-  if (!takeAiRequest(user.id, row.schoolId, route)) {
-    return res.status(429).json({ error: "You've reached today's limit for this feature. Please try again tomorrow." });
-  }
+  const limit = takeAiRequest(user.id, row.schoolId, route);
+  if (limit) return res.status(429).json({ error: LIMIT_MESSAGES[limit], limit });
+  // A failure on our side (5xx) does not use up the student's allowance.
+  const day = today();
+  res.on("finish", () => {
+    if (res.statusCode >= 500) releaseAiRequest(user.id, route, day);
+  });
   withAiUsage(user.id, route, () => next());
 });
 

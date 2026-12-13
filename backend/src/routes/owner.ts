@@ -1,4 +1,4 @@
-import { monthlyAiUsage } from "../lib/ai-usage";
+import { allowanceFrom, monthlyAiUsage, monthlyAllowanceUse } from "../lib/ai-usage";
 import bcrypt from "bcryptjs";
 import { backupPath, createBackup, listBackups, restoreBackup } from "../lib/backup";
 import { listAudit, logAction } from "../lib/audit";
@@ -105,7 +105,7 @@ ownerRouter.get("/overview", (req, res) => {
 
   // AI use this month (lib/ai-usage.ts): the real cost behind each student.
   const usage = monthlyAiUsage();
-  const ai = { month: usage.month, dailyLimit: usage.dailyLimit, pricesSet: usage.pricesSet, ...usage.total };
+  const ai = { month: usage.month, dailyLimit: usage.dailyLimit, monthlyScholarships: usage.monthlyScholarships, monthlyPlans: usage.monthlyPlans, pricesSet: usage.pricesSet, ...usage.total };
 
   return res.json({ totalSchools, totalStudents, totalAdmins, totalSeats, ai });
 });
@@ -158,7 +158,8 @@ ownerRouter.get("/students", (req, res) => {
                 WHERE u.role = 'student'${schoolId ? " AND u.school_id = ?" : ""}
              ORDER BY u.created_at DESC`;
   const rows = (schoolId ? db.prepare(sql).all(schoolId) : db.prepare(sql).all()) as OwnerStudentRow[];
-  return res.json({ students: rows.map(publicStudent) });
+  const aiUse = monthlyAllowanceUse();
+  return res.json({ students: rows.map((row) => ({ ...publicStudent(row), allowance: allowanceFrom(aiUse.get(row.id)) })) });
 });
 
 // DELETE /api/owner/students/:id — permanently remove a student account.

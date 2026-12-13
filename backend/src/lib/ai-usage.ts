@@ -10,6 +10,8 @@
 //   AI_PRICE_SEARCH_INPUT / AI_PRICE_SEARCH_OUTPUT   per 1M tokens, OPENAI_SEARCH_MODEL
 //   AI_PRICE_PER_WEB_SEARCH                          per web search call
 // AI_DAILY_LIMIT overrides the daily allowance per student (default 100).
+// AI_MONTHLY_LIMIT_SCHOLARSHIPS / AI_MONTHLY_LIMIT_PLAN override the monthly
+// limits of the two web-search features (default 3 each).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { db } from "../db";
 
@@ -26,10 +28,18 @@ export const AI_DAILY_LIMIT = Math.floor(envNumber("AI_DAILY_LIMIT") ?? 100) || 
 /** Tighter daily limits for single features. */
 const ROUTE_LIMITS: Record<string, number> = {
   chat: 60,
-  scholarships: 10, // live web search: the most expensive call
   recommendations: 15,
   market: 15,
-  "plan-generate": 8, // live web search as well
+};
+
+/**
+ * Monthly limits (UTC calendar month) for the two features that use live web
+ * search, by far the most expensive calls. Override with
+ * AI_MONTHLY_LIMIT_SCHOLARSHIPS / AI_MONTHLY_LIMIT_PLAN.
+ */
+export const MONTHLY_LIMITS: Record<string, number> = {
+  scholarships: Math.floor(envNumber("AI_MONTHLY_LIMIT_SCHOLARSHIPS") ?? 3),
+  "plan-generate": Math.floor(envNumber("AI_MONTHLY_LIMIT_PLAN") ?? 3),
 };
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -38,13 +48,28 @@ export const thisMonth = () => today().slice(0, 7);
 type UsageContext = { userId: string; day: string; route: string };
 const context = new AsyncLocalStorage<UsageContext>();
 
+/** Which allowance stopped a request: "day" or "month". */
+export type AiLimit = "day" | "month";
+
+export const LIMIT_MESSAGES: Record<AiLimit, string> = {
+  day: "You've reached today's limit for this feature. Please try again tomorrow.",
+  month: "You've used this feature as many times as allowed this month. It will be available again next month.",
+};
+
 /**
- * Count one AI request for a student. Returns false (and counts nothing) when
- * the student has used today's allowance overall or for this feature.
+ * Count one AI request for a student. Returns null when it was counted, or the
+ * allowance that is used up ("day" or "month"); nothing is counted then.
  */
-export function takeAiRequest(userId: string, schoolId: string | null, route: string): boolean {
+export function takeAiRequest(userId: string, schoolId: string | null, route: string): AiLimit | null {
   const day = today();
-  return db.transaction(() => {
+  return db.transaction((): AiLimit | null => {
+    const monthLimit = MONTHLY_LIMITS[route];
+    if (monthLimit !== undefined) {
+      const inMonth = (db
+        .prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM ai_usage WHERE user_id = ? AND route = ? AND day LIKE ?")
+        .get(userId, route, `${thisMonth()}-%`) as { n: number }).n;
+      if (inMonth >= monthLimit) return "month";
+    }
     const total = (db
       .prepare("SELECT COALESCE(SUM(requests), 0) AS n FROM ai_usage WHERE user_id = ? AND day = ?")
       .get(userId, day) as { n: number }).n;
@@ -52,13 +77,87 @@ export function takeAiRequest(userId: string, schoolId: string | null, route: st
       .prepare("SELECT requests AS n FROM ai_usage WHERE user_id = ? AND day = ? AND route = ?")
       .get(userId, day, route) as { n: number } | undefined)?.n ?? 0;
     const routeLimit = ROUTE_LIMITS[route];
-    if (total >= AI_DAILY_LIMIT || (routeLimit !== undefined && onRoute >= routeLimit)) return false;
+    if (total >= AI_DAILY_LIMIT || (routeLimit !== undefined && onRoute >= routeLimit)) return "day";
     db.prepare(`
       INSERT INTO ai_usage (user_id, school_id, day, route, requests) VALUES (?, ?, ?, ?, 1)
       ON CONFLICT (user_id, day, route) DO UPDATE SET requests = requests + 1, school_id = excluded.school_id
     `).run(userId, schoolId, day, route);
-    return true;
+    return null;
   })();
+}
+
+/** How many of the monthly web-search features a student has used. */
+export type AiAllowance = {
+  month: string;
+  /** First day of next month (UTC), when the counters start again. */
+  resetsOn: string;
+  scholarships: { used: number; limit: number };
+  plans: { used: number; limit: number };
+};
+
+function nextMonthStart(): string {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * This month's use of the limited features for many students at once
+ * (one query). Students with no use are absent from the map.
+ */
+export function monthlyAllowanceUse(): Map<string, { scholarships: number; plans: number }> {
+  const rows = db.prepare(`
+    SELECT user_id AS userId, route, COALESCE(SUM(requests), 0) AS n
+    FROM ai_usage WHERE day LIKE ? AND route IN ('scholarships', 'plan-generate')
+    GROUP BY user_id, route
+  `).all(`${thisMonth()}-%`) as { userId: string; route: string; n: number }[];
+  const out = new Map<string, { scholarships: number; plans: number }>();
+  for (const r of rows) {
+    const entry = out.get(r.userId) ?? { scholarships: 0, plans: 0 };
+    if (r.route === "scholarships") entry.scholarships = r.n;
+    else entry.plans = r.n;
+    out.set(r.userId, entry);
+  }
+  return out;
+}
+
+/** Shape the counters for one student, with the limits and reset date. */
+export function allowanceFrom(use: { scholarships: number; plans: number } | undefined): AiAllowance {
+  const sLimit = MONTHLY_LIMITS.scholarships;
+  const pLimit = MONTHLY_LIMITS["plan-generate"];
+  return {
+    month: thisMonth(),
+    resetsOn: nextMonthStart(),
+    scholarships: { used: Math.min(use?.scholarships ?? 0, sLimit), limit: sLimit },
+    plans: { used: Math.min(use?.plans ?? 0, pLimit), limit: pLimit },
+  };
+}
+
+/** One student's allowance this month. */
+export function allowanceOf(userId: string): AiAllowance {
+  const rows = db.prepare(`
+    SELECT route, COALESCE(SUM(requests), 0) AS n
+    FROM ai_usage WHERE user_id = ? AND day LIKE ? AND route IN ('scholarships', 'plan-generate')
+    GROUP BY route
+  `).all(userId, `${thisMonth()}-%`) as { route: string; n: number }[];
+  const use = { scholarships: 0, plans: 0 };
+  for (const r of rows) {
+    if (r.route === "scholarships") use.scholarships = r.n;
+    else use.plans = r.n;
+  }
+  return allowanceFrom(use);
+}
+
+/**
+ * Give back a request that failed on our side (OpenAI error, server error), so
+ * a failure does not use up the student's allowance. Tokens already recorded
+ * for it stay, since they were billed.
+ */
+export function releaseAiRequest(userId: string, route: string, day = today()) {
+  try {
+    db.prepare("UPDATE ai_usage SET requests = requests - 1 WHERE user_id = ? AND day = ? AND route = ? AND requests > 0").run(userId, day, route);
+  } catch (err) {
+    console.warn("[ai-usage] could not release a request:", err);
+  }
 }
 
 /** Run `fn` so that the OpenAI calls it makes are added to this request's row. */
@@ -161,6 +260,8 @@ export function monthlyAiUsage(month = thisMonth()) {
   return {
     month,
     dailyLimit: AI_DAILY_LIMIT,
+    monthlyScholarships: MONTHLY_LIMITS.scholarships,
+    monthlyPlans: MONTHLY_LIMITS["plan-generate"],
     pricesSet: PRICE_VARS.some((k) => envNumber(k) !== null),
     total: toSummary(total),
     bySchool,

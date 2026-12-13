@@ -20,7 +20,7 @@ import {
   translatePlan,
 } from "../lib/plan";
 import { Lang, UserProfile } from "../lib/prompts";
-import { takeAiRequest, withAiUsage } from "../lib/ai-usage";
+import { LIMIT_MESSAGES, releaseAiRequest, takeAiRequest, today, withAiUsage } from "../lib/ai-usage";
 import { authUser, parseProfile } from "./auth";
 import { recordEvent } from "./notifications";
 
@@ -30,15 +30,13 @@ import { recordEvent } from "./notifications";
 export const planRouter = Router();
 
 // Plan builds are counted in the shared AI allowance (lib/ai-usage.ts):
-// at most 8 per day, stored in the database.
+// 3 per month by default (live web search), stored in the database.
 const generating = new Set<string>();
 
 function schoolIdOf(userId: string): string | null {
   const row = db.prepare("SELECT school_id AS schoolId FROM users WHERE id = ?").get(userId) as { schoolId: string | null } | undefined;
   return row?.schoolId ?? null;
 }
-
-const LIMIT_REACHED = "You've reached today's limit for this feature. Please try again tomorrow.";
 
 // Record the tokens of the AI calls these two routes make (lib/ai-usage.ts).
 // The request itself is counted inside each handler, after validation.
@@ -166,9 +164,9 @@ planRouter.post("/generate", async (req, res) => {
   if (typeof targets === "string") return res.status(400).json({ error: targets });
 
   if (generating.has(user.id)) return res.status(409).json({ error: "Your plan is already being prepared." });
-  if (!takeAiRequest(user.id, schoolIdOf(user.id), "plan-generate")) {
-    return res.status(429).json({ error: "You have updated your plan many times today. Please try again tomorrow." });
-  }
+  const limit = takeAiRequest(user.id, schoolIdOf(user.id), "plan-generate");
+  if (limit) return res.status(429).json({ error: LIMIT_MESSAGES[limit], limit });
+  const day = today();
   generating.add(user.id);
 
   try {
@@ -217,6 +215,7 @@ planRouter.post("/generate", async (req, res) => {
     return res.json(stateOf(saved));
   } catch (err) {
     console.error("[plan] generation failed:", err);
+    releaseAiRequest(user.id, "plan-generate", day); // a failed build is not counted
     return res.status(502).json({ error: "We couldn't build your plan right now. Please try again." });
   } finally {
     generating.delete(user.id);
@@ -233,7 +232,9 @@ planRouter.post("/translate", async (req, res) => {
   const base = basePlanOf(profile);
   if (!base) return res.status(404).json({ error: "No plan yet." });
   if (base.lang === lang || planMatches(base.plan, planByLangOf(profile)[lang])) return res.json(stateOf(profile));
-  if (!takeAiRequest(user.id, schoolIdOf(user.id), "plan-translate")) return res.status(429).json({ error: LIMIT_REACHED });
+  const limit = takeAiRequest(user.id, schoolIdOf(user.id), "plan-translate");
+  if (limit) return res.status(429).json({ error: LIMIT_MESSAGES[limit], limit });
+  const day = today();
   try {
     const translated = await translatePlan(base.plan, lang);
     const saved = updateProfile(user.id, (fresh) => {
@@ -245,6 +246,7 @@ planRouter.post("/translate", async (req, res) => {
     return res.json(stateOf(saved ?? profile));
   } catch (err) {
     console.error("[plan] translation failed:", err);
+    releaseAiRequest(user.id, "plan-translate", day);
     return res.status(502).json({ error: "Translation failed." });
   }
 });

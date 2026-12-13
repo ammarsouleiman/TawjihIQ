@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { logAction } from "../lib/audit";
+import { allowanceFrom, monthlyAllowanceUse } from "../lib/ai-usage";
 import { randomInt } from "crypto";
 import { Request, Router } from "express";
 import { db } from "../db";
@@ -179,6 +180,7 @@ adminRouter.get("/students", (req, res) => {
   const admin = requireAdmin(req);
   if (!admin) return res.status(403).json({ error: "Admin access required." });
 
+  const aiUse = monthlyAllowanceUse();
   const list = students(admin.schoolId!).map((row) => {
     const profile = parseProfile(row.profile);
     const majors = recMajors(profile);
@@ -201,6 +203,8 @@ adminRouter.get("/students", (req, res) => {
       hasRecommendations: majors.length > 0,
       completion: completion(profile),
       topMajor: typeof majors[0]?.name === "string" ? majors[0]!.name : null,
+      // Scholarship searches and plan builds used this month, with the limits.
+      allowance: allowanceFrom(aiUse.get(row.id)),
     };
   });
 
