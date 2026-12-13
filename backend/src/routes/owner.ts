@@ -8,7 +8,7 @@ import { Request, Router } from "express";
 import { db } from "../db";
 import { listSchoolInvitations, replaceInvitation, syncSchoolInvitations } from "../lib/invitations";
 import { addSupportMessage, listSupportMessages, markSupportRead } from "../lib/support";
-import { authUser, parseProfile } from "./auth";
+import { authUser, parseProfile, passwordPolicyError } from "./auth";
 import { planSnapshot } from "../lib/plan";
 
 export const ownerRouter = Router();
@@ -105,7 +105,7 @@ ownerRouter.get("/overview", (req, res) => {
 
   // AI use this month (lib/ai-usage.ts): the real cost behind each student.
   const usage = monthlyAiUsage();
-  const ai = { month: usage.month, dailyLimit: usage.dailyLimit, monthlyScholarships: usage.monthlyScholarships, monthlyPlans: usage.monthlyPlans, pricesSet: usage.pricesSet, ...usage.total };
+  const ai = { month: usage.month, dailyLimit: usage.dailyLimit, chatDaily: usage.chatDaily, monthlyScholarships: usage.monthlyScholarships, monthlyPlans: usage.monthlyPlans, pricesSet: usage.pricesSet, ...usage.total };
 
   return res.json({ totalSchools, totalStudents, totalAdmins, totalSeats, ai });
 });
@@ -222,9 +222,8 @@ ownerRouter.post("/schools/:id/admin", async (req, res) => {
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
-  if (password.length < 6) {
-    return res.status(400).json({ error: "Password must be at least 6 characters." });
-  }
+  const policyError = passwordPolicyError(password);
+  if (policyError) return res.status(400).json({ error: policyError });
 
   const school = db.prepare("SELECT id FROM schools WHERE id = ?").get(schoolId);
   if (!school) return res.status(404).json({ error: "School not found." });
@@ -307,7 +306,8 @@ ownerRouter.patch("/admins/:id", async (req, res) => {
   }
   const password = String(req.body?.password ?? "");
   if (password) {
-    if (password.length < 6) return res.status(400).json({ error: "Password must be at least 6 characters." });
+    const policyError = passwordPolicyError(password);
+    if (policyError) return res.status(400).json({ error: policyError });
     nextHash = await bcrypt.hash(password, 10);
   }
 

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypt
 
 // Derived lazily so dotenv has loaded JWT_SECRET; ciphertext is useless without it.
 function key(): Buffer {
+  // Same value as routes/auth.ts; production refuses to start without a real one (index.ts).
   const secret = process.env.JWT_SECRET || "tawjih-iq-dev-secret-change-me";
   return createHash("sha256").update(`${secret}:temp-password`).digest();
 }

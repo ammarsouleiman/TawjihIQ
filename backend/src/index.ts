@@ -4,8 +4,20 @@ import express from "express";
 import { db } from "./db";
 import { startBackupSchedule } from "./lib/backup";
 import { router as apiRouter } from "./routes";
+import { DEV_JWT_SECRET } from "./routes/auth";
 
 dotenv.config();
+
+// Sessions are signed with JWT_SECRET. In production, refuse to start without a
+// real one: with the built-in development value anyone could forge a session.
+if (process.env.NODE_ENV === "production") {
+  const secret = process.env.JWT_SECRET?.trim() ?? "";
+  if (!secret || secret === DEV_JWT_SECRET) {
+    console.error("FATAL: JWT_SECRET is missing or is the development value. Set a long random JWT_SECRET in the environment.");
+    process.exit(1);
+  }
+  if (secret.length < 32) console.warn("WARNING: JWT_SECRET is shorter than 32 characters; use a longer random value.");
+}
 
 const app = express();
 const PORT = process.env.PORT || 5000;

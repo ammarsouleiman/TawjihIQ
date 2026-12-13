@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { logAction } from "../lib/audit";
 import { normalizeName, personNameError } from "../lib/validation";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { Request, Response, Router } from "express";
 import jwt from "jsonwebtoken";
 import { db } from "../db";
@@ -10,7 +10,8 @@ import { stripPlanKeys } from "../lib/plan";
 
 export const authRouter = Router();
 
-const JWT_SECRET = process.env.JWT_SECRET || "tawjih-iq-dev-secret-change-me";
+export const DEV_JWT_SECRET = "tawjih-iq-dev-secret-change-me";
+const JWT_SECRET = process.env.JWT_SECRET || DEV_JWT_SECRET;
 const TOKEN_TTL = "24h";
 const DEFAULT_SUPPORT_EMAIL = "info@tawjihiq.com";
 const DEFAULT_SUPPORT_PHONE = "+96179161153";
@@ -52,8 +53,15 @@ function toPublic(row: UserRow): PublicUser {
   };
 }
 
-function signToken(user: PublicUser): string {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: TOKEN_TTL });
+// A short fingerprint of the password hash, carried in the session token.
+// Changing a password (by the user, the school or the owner) changes it, so
+// every older session of that account stops working at once.
+function passwordVersion(passwordHash: string): string {
+  return createHash("sha256").update(passwordHash).digest("base64url").slice(0, 16);
+}
+
+function signToken(user: PublicUser, passwordHash: string): string {
+  return jwt.sign({ ...user, pwv: passwordVersion(passwordHash) }, JWT_SECRET, { expiresIn: TOKEN_TTL });
 }
 
 // Response shape only — mustChangePassword is read fresh from the DB, never from the JWT.
@@ -83,6 +91,36 @@ function rateLimited(key: string, limit: number, windowMs: number): boolean {
   }
   entry.count += 1;
   return entry.count > limit;
+}
+
+// Failed sign-ins, counted per account and per IP for 15 minutes. Only
+// failures count, and a successful sign-in clears the account's counter.
+// In memory: a restart clears it, which is acceptable for this purpose.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LIMIT_PER_EMAIL = 10;
+const LOGIN_LIMIT_PER_IP = 50;
+const loginFailures = new Map<string, { count: number; resetAt: number }>();
+
+function loginBlocked(email: string, ip: string): boolean {
+  const now = Date.now();
+  const over = (key: string, limit: number) => {
+    const entry = loginFailures.get(key);
+    return !!entry && entry.resetAt > now && entry.count >= limit;
+  };
+  return over(`e:${email}`, LOGIN_LIMIT_PER_EMAIL) || over(`i:${ip}`, LOGIN_LIMIT_PER_IP);
+}
+
+function recordLoginFailure(email: string, ip: string) {
+  const now = Date.now();
+  if (loginFailures.size > 20_000) {
+    for (const [key, entry] of loginFailures) if (entry.resetAt <= now) loginFailures.delete(key);
+    if (loginFailures.size > 20_000) loginFailures.clear();
+  }
+  for (const key of [`e:${email}`, `i:${ip}`]) {
+    const entry = loginFailures.get(key);
+    if (!entry || entry.resetAt <= now) loginFailures.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    else entry.count += 1;
+  }
 }
 
 export function parseProfile(raw: string | null): ProfileData {
@@ -135,25 +173,38 @@ function extractToken(req: Request): string | null {
   return auth.startsWith("Bearer ") ? auth.slice(7) : null;
 }
 
-export function authUserId(req: Request): string | null {
+const SESSION_ROW_SQL =
+  "SELECT u.*, s.name AS school_name FROM users u LEFT JOIN schools s ON s.id = u.school_id WHERE u.id = ?";
+
+/**
+ * The account behind a valid session, read fresh from the database. A token is
+ * refused when its signature or age is wrong, when the account was deleted, or
+ * when the password changed after it was issued. Role and school always come
+ * from the database, so removing an admin or moving a student applies at once.
+ */
+function sessionRow(req: Request): UserRow | null {
   const token = extractToken(req);
   if (!token) return null;
+  let payload: { id?: unknown; pwv?: unknown };
   try {
-    return (jwt.verify(token, JWT_SECRET) as PublicUser).id;
+    payload = jwt.verify(token, JWT_SECRET) as { id?: unknown; pwv?: unknown };
   } catch {
     return null;
   }
+  if (typeof payload.id !== "string" || typeof payload.pwv !== "string") return null;
+  const row = db.prepare(SESSION_ROW_SQL).get(payload.id) as UserRow | undefined;
+  if (!row || passwordVersion(row.password_hash) !== payload.pwv) return null;
+  return row;
 }
 
-// Full verified payload (id, role, schoolId) for authorization checks.
+export function authUserId(req: Request): string | null {
+  return sessionRow(req)?.id ?? null;
+}
+
+// Verified account (id, role, schoolId) for authorization checks.
 export function authUser(req: Request): PublicUser | null {
-  const token = extractToken(req);
-  if (!token) return null;
-  try {
-    return jwt.verify(token, JWT_SECRET) as PublicUser;
-  } catch {
-    return null;
-  }
+  const row = sessionRow(req);
+  return row ? toPublic(row) : null;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -231,9 +282,8 @@ authRouter.post("/signup/validate", (req, res) => {
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
-  if (password.length < 6) {
-    return res.status(400).json({ error: "Password must be at least 6 characters." });
-  }
+  const policyError = passwordPolicyError(password);
+  if (policyError) return res.status(400).json({ error: policyError });
   const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
   if (existing) {
     return res.status(409).json({ error: "An account with this email already exists." });
@@ -296,9 +346,8 @@ authRouter.post("/signup", async (req, res) => {
   if (!EMAIL_RE.test(email)) {
     return res.status(400).json({ error: "Please enter a valid email address." });
   }
-  if (password.length < 6) {
-    return res.status(400).json({ error: "Password must be at least 6 characters." });
-  }
+  const policyError = passwordPolicyError(password);
+  if (policyError) return res.status(400).json({ error: policyError });
   if (!profileIsComplete(profile)) {
     return res.status(400).json({ error: "Complete all required profile fields before creating an account." });
   }
@@ -370,7 +419,7 @@ authRouter.post("/signup", async (req, res) => {
     createAccount();
 
     const user: PublicUser = { id, name, email, role: "student", schoolId, schoolName };
-    setSessionCookie(res, signToken(user));
+    setSessionCookie(res, signToken(user, passwordHash));
     return res.status(201).json({ user });
   } catch (err) {
     console.error("Signup error:", err);
@@ -389,20 +438,27 @@ authRouter.post("/login", async (req, res) => {
   if (!email || !password) {
     return res.status(400).json({ error: "Email and password are required." });
   }
+  const ip = req.ip || "unknown";
+  if (loginBlocked(email, ip)) {
+    return res.status(429).json({ error: "Too many failed sign-in attempts. Please wait 15 minutes and try again.", code: "login_locked" });
+  }
 
   const row = db
     .prepare("SELECT u.*, s.name AS school_name FROM users u LEFT JOIN schools s ON s.id = u.school_id WHERE u.email = ?")
     .get(email) as UserRow | undefined;
 
   if (!row) {
+    recordLoginFailure(email, ip);
     return res.status(401).json({ error: "Invalid email or password." });
   }
 
   try {
     const ok = await bcrypt.compare(password, row.password_hash);
     if (!ok) {
+      recordLoginFailure(email, ip);
       return res.status(401).json({ error: "Invalid email or password." });
     }
+    loginFailures.delete(`e:${email}`);
     if (row.must_change_password === 1) {
       const { expired } = db
         .prepare("SELECT COALESCE(temp_password_expires_at <= datetime('now'), 1) AS expired FROM users WHERE id = ?")
@@ -414,7 +470,7 @@ authRouter.post("/login", async (req, res) => {
       }
     }
     const user = toPublic(row);
-    setSessionCookie(res, signToken(user));
+    setSessionCookie(res, signToken(user, row.password_hash));
     if (row.role === "owner" || row.role === "admin") {
       logAction(row.id, { action: "auth.login", schoolId: row.school_id ?? null, targetType: "account", targetId: row.id, targetLabel: row.name });
     }
@@ -487,6 +543,8 @@ authRouter.post("/complete-password-change", async (req, res) => {
     if (row.role === "owner" || row.role === "admin") {
       logAction(row.id, { action: "auth.password_change", schoolId: row.school_id ?? null, targetType: "account", targetId: row.id, targetLabel: row.name });
     }
+    // Keep this session signed in under the new password.
+    setSessionCookie(res, signToken(toPublic(row), hash));
     return res.json({ user: { ...toPublic(row), mustChangePassword: false } });
   } catch (err) {
     console.error("Complete password change error:", err);
@@ -673,9 +731,8 @@ authRouter.patch("/me", async (req, res) => {
     }
 
     if (newPassword) {
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: "Password must be at least 6 characters." });
-      }
+      const policyError = passwordPolicyError(newPassword);
+      if (policyError) return res.status(400).json({ error: policyError });
       const ok = await bcrypt.compare(currentPassword, row.password_hash);
       if (!ok) {
         return res.status(401).json({ error: "Current password is incorrect." });
@@ -705,7 +762,9 @@ authRouter.patch("/me", async (req, res) => {
       schoolId: row.school_id ?? null,
       schoolName: row.school_name ?? null,
     };
-    setSessionCookie(res, signToken(user));
+    // Re-issued with the new password's fingerprint: this session stays signed
+    // in, every other session of the account is signed out.
+    setSessionCookie(res, signToken(user, nextPasswordHash));
     return res.json({ user });
   } catch (err) {
     console.error("Update account error:", err);

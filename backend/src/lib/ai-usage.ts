@@ -12,6 +12,7 @@
 // AI_DAILY_LIMIT overrides the daily allowance per student (default 100).
 // AI_MONTHLY_LIMIT_SCHOLARSHIPS / AI_MONTHLY_LIMIT_PLAN override the monthly
 // limits of the two web-search features (default 3 each).
+// AI_DAILY_LIMIT_CHAT overrides the advisor chat messages per day (default 30).
 import { AsyncLocalStorage } from "node:async_hooks";
 import { db } from "../db";
 
@@ -25,9 +26,12 @@ function envNumber(name: string): number | null {
 /** All AI requests one student may make per day (UTC), across every feature. */
 export const AI_DAILY_LIMIT = Math.floor(envNumber("AI_DAILY_LIMIT") ?? 100) || 100;
 
+/** Advisor chat messages one student may send per day (UTC). */
+export const CHAT_DAILY_LIMIT = Math.floor(envNumber("AI_DAILY_LIMIT_CHAT") ?? 30);
+
 /** Tighter daily limits for single features. */
 const ROUTE_LIMITS: Record<string, number> = {
-  chat: 60,
+  chat: CHAT_DAILY_LIMIT,
   recommendations: 15,
   market: 15,
 };
@@ -86,42 +90,57 @@ export function takeAiRequest(userId: string, schoolId: string | null, route: st
   })();
 }
 
-/** How many of the monthly web-search features a student has used. */
+/**
+ * What a student has used of the limited features: scholarship searches and
+ * plan builds this month, advisor chat messages today.
+ */
 export type AiAllowance = {
   month: string;
-  /** First day of next month (UTC), when the counters start again. */
+  /** First day of next month (UTC), when the monthly counters start again. */
   resetsOn: string;
   scholarships: { used: number; limit: number };
   plans: { used: number; limit: number };
+  /** Today's messages; starts again at midnight UTC. */
+  chat: { used: number; limit: number };
 };
+
+type Use = { scholarships: number; plans: number; chat: number };
+type UseRow = { userId: string; route: string; n: number };
 
 function nextMonthStart(): string {
   const now = new Date();
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
 }
 
+// Monthly web-search features plus today's chat, per student (and route).
+const USE_SQL = `
+  SELECT user_id AS userId, route, COALESCE(SUM(requests), 0) AS n
+  FROM ai_usage
+  WHERE ((day LIKE @month AND route IN ('scholarships', 'plan-generate')) OR (day = @day AND route = 'chat'))
+  {{user}}
+  GROUP BY user_id, route`;
+
+function addRow(map: Map<string, Use>, r: UseRow) {
+  const entry = map.get(r.userId) ?? { scholarships: 0, plans: 0, chat: 0 };
+  if (r.route === "scholarships") entry.scholarships = r.n;
+  else if (r.route === "plan-generate") entry.plans = r.n;
+  else entry.chat = r.n;
+  map.set(r.userId, entry);
+}
+
 /**
- * This month's use of the limited features for many students at once
- * (one query). Students with no use are absent from the map.
+ * Current use of the limited features for every student at once (one query).
+ * Students with no use are absent from the map.
  */
-export function monthlyAllowanceUse(): Map<string, { scholarships: number; plans: number }> {
-  const rows = db.prepare(`
-    SELECT user_id AS userId, route, COALESCE(SUM(requests), 0) AS n
-    FROM ai_usage WHERE day LIKE ? AND route IN ('scholarships', 'plan-generate')
-    GROUP BY user_id, route
-  `).all(`${thisMonth()}-%`) as { userId: string; route: string; n: number }[];
-  const out = new Map<string, { scholarships: number; plans: number }>();
-  for (const r of rows) {
-    const entry = out.get(r.userId) ?? { scholarships: 0, plans: 0 };
-    if (r.route === "scholarships") entry.scholarships = r.n;
-    else entry.plans = r.n;
-    out.set(r.userId, entry);
-  }
+export function monthlyAllowanceUse(): Map<string, Use> {
+  const rows = db.prepare(USE_SQL.replace("{{user}}", "")).all({ month: `${thisMonth()}-%`, day: today() }) as UseRow[];
+  const out = new Map<string, Use>();
+  for (const r of rows) addRow(out, r);
   return out;
 }
 
 /** Shape the counters for one student, with the limits and reset date. */
-export function allowanceFrom(use: { scholarships: number; plans: number } | undefined): AiAllowance {
+export function allowanceFrom(use: Use | undefined): AiAllowance {
   const sLimit = MONTHLY_LIMITS.scholarships;
   const pLimit = MONTHLY_LIMITS["plan-generate"];
   return {
@@ -129,22 +148,18 @@ export function allowanceFrom(use: { scholarships: number; plans: number } | und
     resetsOn: nextMonthStart(),
     scholarships: { used: Math.min(use?.scholarships ?? 0, sLimit), limit: sLimit },
     plans: { used: Math.min(use?.plans ?? 0, pLimit), limit: pLimit },
+    chat: { used: Math.min(use?.chat ?? 0, CHAT_DAILY_LIMIT), limit: CHAT_DAILY_LIMIT },
   };
 }
 
-/** One student's allowance this month. */
+/** One student's allowance now. */
 export function allowanceOf(userId: string): AiAllowance {
-  const rows = db.prepare(`
-    SELECT route, COALESCE(SUM(requests), 0) AS n
-    FROM ai_usage WHERE user_id = ? AND day LIKE ? AND route IN ('scholarships', 'plan-generate')
-    GROUP BY route
-  `).all(userId, `${thisMonth()}-%`) as { route: string; n: number }[];
-  const use = { scholarships: 0, plans: 0 };
-  for (const r of rows) {
-    if (r.route === "scholarships") use.scholarships = r.n;
-    else use.plans = r.n;
-  }
-  return allowanceFrom(use);
+  const rows = db
+    .prepare(USE_SQL.replace("{{user}}", "AND user_id = @user"))
+    .all({ month: `${thisMonth()}-%`, day: today(), user: userId }) as UseRow[];
+  const map = new Map<string, Use>();
+  for (const r of rows) addRow(map, r);
+  return allowanceFrom(map.get(userId));
 }
 
 /**
@@ -260,6 +275,7 @@ export function monthlyAiUsage(month = thisMonth()) {
   return {
     month,
     dailyLimit: AI_DAILY_LIMIT,
+    chatDaily: CHAT_DAILY_LIMIT,
     monthlyScholarships: MONTHLY_LIMITS.scholarships,
     monthlyPlans: MONTHLY_LIMITS["plan-generate"],
     pricesSet: PRICE_VARS.some((k) => envNumber(k) !== null),
