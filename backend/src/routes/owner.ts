@@ -2,6 +2,7 @@ import { allowanceFrom, monthlyAiUsage, monthlyAllowanceUse } from "../lib/ai-us
 import bcrypt from "bcryptjs";
 import { backupPath, createBackup, restoreBackup } from "../lib/backup";
 import { listBackupsWithSchools, previewSchoolRestore, restoreSchool, SchoolNotInBackupError, withSchools } from "../lib/backup-school";
+import { receiveBackup, UploadError, uploadName } from "../lib/backup-upload";
 import { listAudit, logAction } from "../lib/audit";
 import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
@@ -486,12 +487,32 @@ ownerRouter.post("/backups", async (req, res) => {
   const owner = requireOwner(req);
   if (!owner) return res.status(403).json({ error: "Owner access required." });
   try {
-    const backup = await createBackup();
+    const backup = await createBackup("manual");
     logAction(owner.id, { action: "backup.create", targetLabel: backup.name, details: { size: backup.size } });
     return res.status(201).json({ backup: withSchools(backup) });
   } catch (err) {
     console.error("Backup error:", err);
     return res.status(500).json({ error: "Could not create the backup." });
+  }
+});
+
+// POST /api/owner/backups/upload — send a downloaded backup back to the server.
+// Body: the raw file (application/octet-stream); header X-Backup-Name: its name.
+// It is only added to the list after strict checks; nothing is restored here.
+ownerRouter.post("/backups/upload", async (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) {
+    req.resume();
+    return res.status(403).json({ error: "Owner access required." });
+  }
+  try {
+    const backup = await receiveBackup(req, uploadName(req.get("X-Backup-Name")));
+    logAction(owner.id, { action: "backup.upload", targetLabel: backup.name, details: { size: backup.size } });
+    return res.status(201).json({ backup: withSchools(backup) });
+  } catch (err) {
+    if (err instanceof UploadError) return res.status(err.status).json({ error: err.message });
+    console.error("Backup upload error:", err);
+    return res.status(500).json({ error: "Could not save the backup." });
   }
 });
 

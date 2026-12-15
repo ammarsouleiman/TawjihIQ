@@ -247,7 +247,7 @@ export async function restoreSchool(name: string, schoolId: string, exclude: str
     if (check !== "ok") throw new Error(`The backup failed its integrity check: ${String(check)}`);
     plan(snap, schoolId); // refuse early, before making the safety copy
 
-    const safety = await createBackup();
+    const safety = await createBackup("safety");
     const left = new Set(exclude);
     let updated = 0;
     let returned = 0;

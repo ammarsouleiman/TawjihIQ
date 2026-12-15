@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import express from "express";
 import { db } from "./db";
 import { startBackupSchedule } from "./lib/backup";
+import { closeOnShutdown, pauseWhileStopping } from "./lib/shutdown";
 import { router as apiRouter } from "./routes";
 import { DEV_JWT_SECRET } from "./routes/auth";
 
@@ -49,6 +50,7 @@ app.use(
     },
   })
 );
+app.use(pauseWhileStopping);
 app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", apiRouter);
@@ -66,9 +68,11 @@ app.get("/health", (_req, res) => {
 
 startBackupSchedule();
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`TawjihIQ backend running on port ${PORT}`);
   // AI settings live only in the environment: say clearly at startup what is missing.
   const missing = ["OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_SEARCH_MODEL"].filter((k) => !process.env[k]?.trim());
   if (missing.length) console.warn(`WARNING: missing ${missing.join(", ")} — AI features that need them will fail until set.`);
 });
+
+closeOnShutdown(server);

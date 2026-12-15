@@ -7,3 +7,5 @@ startCommand = "node server.js"
 healthcheckPath = "/health"
 healthcheckTimeout = 60
 restartPolicyType = "on_failure"
+# On a new deploy, let requests in progress finish before the old server stops.
+drainingSeconds = 30
