@@ -46,7 +46,8 @@ export type AuditAction =
   | "support.message"
   | "backup.create"
   | "backup.download"
-  | "backup.restore";
+  | "backup.restore"
+  | "backup.restore_school";
 
 export type AuditEntryInput = {
   action: AuditAction;

@@ -1,6 +1,7 @@
 import { allowanceFrom, monthlyAiUsage, monthlyAllowanceUse } from "../lib/ai-usage";
 import bcrypt from "bcryptjs";
-import { backupPath, createBackup, listBackups, restoreBackup } from "../lib/backup";
+import { backupPath, createBackup, restoreBackup } from "../lib/backup";
+import { listBackupsWithSchools, previewSchoolRestore, restoreSchool, SchoolNotInBackupError, withSchools } from "../lib/backup-school";
 import { listAudit, logAction } from "../lib/audit";
 import { normalizeName, personNameError } from "../lib/validation";
 import { randomUUID } from "crypto";
@@ -472,11 +473,12 @@ ownerRouter.get("/audit", (req, res) => {
 });
 
 // ---- Database backups (owner only) -------------------------------------------
-// GET /api/owner/backups — snapshots kept on the server, newest first.
+// GET /api/owner/backups — snapshots kept on the server, newest first, with the
+// schools each one holds.
 ownerRouter.get("/backups", (req, res) => {
   const owner = requireOwner(req);
   if (!owner) return res.status(403).json({ error: "Owner access required." });
-  return res.json({ backups: listBackups() });
+  return res.json({ backups: listBackupsWithSchools() });
 });
 
 // POST /api/owner/backups — create a verified snapshot now.
@@ -486,7 +488,7 @@ ownerRouter.post("/backups", async (req, res) => {
   try {
     const backup = await createBackup();
     logAction(owner.id, { action: "backup.create", targetLabel: backup.name, details: { size: backup.size } });
-    return res.status(201).json({ backup });
+    return res.status(201).json({ backup: withSchools(backup) });
   } catch (err) {
     console.error("Backup error:", err);
     return res.status(500).json({ error: "Could not create the backup." });
@@ -523,5 +525,51 @@ ownerRouter.post("/backups/:name/restore", async (req, res) => {
   } catch (err) {
     console.error("Restore error:", err);
     return res.status(500).json({ error: err instanceof Error ? err.message : "Could not restore the backup." });
+  }
+});
+
+// GET /api/owner/backups/:name/schools/:schoolId — what restoring only this
+// school would change. Nothing is modified.
+ownerRouter.get("/backups/:name/schools/:schoolId", (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  if (!backupPath(req.params.name)) return res.status(404).json({ error: "Backup not found." });
+  try {
+    res.set("Cache-Control", "no-store");
+    return res.json({ preview: previewSchoolRestore(req.params.name, req.params.schoolId) });
+  } catch (err) {
+    if (err instanceof SchoolNotInBackupError) return res.status(404).json({ error: err.message });
+    console.error("Restore preview error:", err);
+    return res.status(500).json({ error: "Could not read the backup." });
+  }
+});
+
+// POST /api/owner/backups/:name/schools/:schoolId/restore
+//   { confirm: "RESTORE", exclude?: string[] }
+// Restores one school and its accounts; every other school stays as it is.
+ownerRouter.post("/backups/:name/schools/:schoolId/restore", async (req, res) => {
+  const owner = requireOwner(req);
+  if (!owner) return res.status(403).json({ error: "Owner access required." });
+  if (req.body?.confirm !== "RESTORE") return res.status(400).json({ error: "Restore must be confirmed." });
+  const exclude = req.body?.exclude ?? [];
+  if (!Array.isArray(exclude) || exclude.some((id) => typeof id !== "string")) {
+    return res.status(400).json({ error: "Invalid list of accounts." });
+  }
+  if (!backupPath(req.params.name)) return res.status(404).json({ error: "Backup not found." });
+  try {
+    const result = await restoreSchool(req.params.name, req.params.schoolId, exclude);
+    logAction(owner.id, {
+      action: "backup.restore_school",
+      schoolId: result.schoolId,
+      targetType: "school",
+      targetId: result.schoolId,
+      targetLabel: result.schoolName,
+      details: { backup: result.restoredFrom, safetyBackup: result.safetyBackup, updated: result.updated, returned: result.returned, skipped: result.skipped },
+    });
+    return res.json(result);
+  } catch (err) {
+    if (err instanceof SchoolNotInBackupError) return res.status(404).json({ error: err.message });
+    console.error("School restore error:", err);
+    return res.status(500).json({ error: err instanceof Error ? err.message : "Could not restore the school." });
   }
 });

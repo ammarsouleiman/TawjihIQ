@@ -59,8 +59,12 @@ export function createBackup(): Promise<BackupInfo> {
   running = (async () => {
     const { dir, keep } = config();
     fs.mkdirSync(dir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/\.\d{3}Z$/, "Z").replace(/:/g, "-");
-    const name = `tawjihiq-${stamp}.db`;
+    // Names are per second: never overwrite a backup made in the same second.
+    const nameAt = (ms: number) =>
+      `tawjihiq-${new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z").replace(/:/g, "-")}.db`;
+    let at = Date.now();
+    while (fs.existsSync(path.join(dir, nameAt(at)))) at += 1000;
+    const name = nameAt(at);
     const target = path.join(dir, name);
     const partial = `${target}.partial`;
     try {
